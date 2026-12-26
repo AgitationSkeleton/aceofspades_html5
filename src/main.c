@@ -23,6 +23,7 @@
 #include <math.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "web_api.h"
 #endif
 
 #include "lodepng/lodepng.h"
@@ -112,12 +113,16 @@ void drawScene() {
 	kv6_calclight(-1, -1, -1);
 	matrix_upload();
 	particle_render();
+	web_snow_render();
 	tracer_render();
 	grenade_render();
 	map_damaged_voxels_render();
 	matrix_upload();
 
 	if(gamestate.gamemode_type == GAMEMODE_CTF) {
+		web_draw_objectives();   // (3 and 4 team games: every team's intel and base)
+	}
+	if(gamestate.gamemode_type == GAMEMODE_CTF && !web_no_objectives()) {
 		if(!gamestate.gamemode.ctf.team_1_intel) {
 			float x = gamestate.gamemode.ctf.team_1_intel_location.dropped.x;
 			float y = 63.0F - gamestate.gamemode.ctf.team_1_intel_location.dropped.z + 1.0F;
@@ -355,7 +360,13 @@ void display() {
 					if(camera_mode == CAMERAMODE_FPS)
 						glx_disable_sphericalfog();
 #endif
+#ifdef __EMSCRIPTEN__
+					web_color_override = web_player_color(local_player_id);
+#endif
 					player_render(&players[local_player_id], local_player_id);
+#ifdef __EMSCRIPTEN__
+					web_color_override = -1;
+#endif
 #ifdef OPENGL_ES
 					if(camera_mode == CAMERAMODE_FPS)
 						glx_enable_sphericalfog();
@@ -544,6 +555,14 @@ void text_input(struct window_instance* window, unsigned int codepoint) {
 	if(chat_input_mode == CHAT_NO_INPUT)
 		return;
 
+#ifdef __EMSCRIPTEN__
+	if(web_chat_opened >= 0.0F && window_time() - web_chat_opened < 0.15F) {
+		web_chat_opened = -1.0F;   // the key that opened chat (T, Y, /)
+		return;
+	}
+	web_chat_opened = -1.0F;
+#endif
+
 	int len = strlen(chat[0][0]);
 	if(len < 128) {
 		chat[0][0][len] = codepoint;
@@ -687,6 +706,11 @@ static void main_loop_iteration(void) {
 	double dt = window_time() - last_frame_start;
 	last_frame_start = window_time();
 
+#ifdef __EMSCRIPTEN__
+	web_frame(dt);
+	web_rules_frame();
+#endif
+
 	if(hud_active->render_world) {
 		physics_time_fast += dt;
 		physics_time_fixed += dt;
@@ -822,7 +846,11 @@ int main(int argc, char** argv) {
 
 		if(!network_connect_string(argv[1] + 1)) {
 			log_error("Error: Connection failed (use --help for instructions)");
+#ifdef __EMSCRIPTEN__
+			web_event("disconnected", "Invalid address");
+#else
 			exit(1);
+#endif
 		} else {
 			log_info("Connection to %s successful", argv[1] + 1);
 			hud_change(&hud_ingame);

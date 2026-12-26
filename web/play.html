@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ace of Spades</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icons/favicon.ico" sizes="any">
+<link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+</head>
+<body class="game">
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<canvas id="touch" oncontextmenu="event.preventDefault()"></canvas>
+<div id="toast" class="toast" hidden></div>
+
+<div id="chatbox" class="overlay chat" hidden>
+  <div class="box">
+    <input id="chat-text" type="text" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Say something">
+    <div class="buttons">
+      <label class="row inline"><input id="chat-team" type="checkbox"><span>Team only</span></label>
+      <button id="chat-send" class="nav">Send</button>
+      <button id="chat-cancel" class="nav">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div id="rotate" class="overlay rotate" hidden>
+  <div class="box status"><h2>Rotate to landscape</h2></div>
+</div>
+
+<div id="status" class="overlay">
+  <div class="box status">
+    <img class="logo" src="assets/splash.png" alt="">
+    <h2 id="status-title">Loading...</h2>
+    <p id="status-text"></p>
+    <div class="buttons" id="status-buttons"></div>
+  </div>
+</div>
+
+<div id="menu" class="overlay menu" hidden>
+  <div class="box wide">
+    <div id="menu-main">
+      <h2 id="menu-title">Paused</h2>
+      <p class="sub" id="menu-server"></p>
+      <div class="buttons column">
+        <button class="nav big" id="m-resume">Resume</button>
+        <button class="nav" id="m-team">Choose team</button>
+        <button class="nav" id="m-gun">Choose gun</button>
+        <button class="nav" id="m-settings">Settings</button>
+        <button class="nav" id="m-chat">Chat</button>
+        <button class="nav" id="m-full">Full screen</button>
+        <button class="nav" id="m-copy">Copy join link</button>
+        <button class="nav" id="m-save">Save level</button>
+        <button class="nav" id="m-export">Export level</button>
+        <button class="nav danger" id="m-leave">Disconnect</button>
+      </div>
+      <p class="hint" id="menu-hint"></p>
+      <p class="hint" id="menu-update" hidden>A new version is ready: it installs when you leave the game.</p>
+    </div>
+    <div id="menu-export" hidden>
+      <h2>Export level</h2>
+      <p class="sub" id="export-what"></p>
+      <div class="buttons column">
+        <button class="nav big" id="ex-vanilla">For vanilla Ace of Spades (.vxl)</button>
+        <button class="nav" id="ex-look">Keep the look (.vxl)</button>
+        <button class="nav" id="ex-spadesx">For SpadesX servers (.vxl + .toml)</button>
+        <button class="nav" id="ex-cancel">Cancel</button>
+      </div>
+      <p class="hint">Vanilla turns the lava into plain water and leaves the snow out. Keep the look leaves the lava orange, but harmless. SpadesX also saves a map file with the lava damage, fog and snow; this game reads it back on import.</p>
+    </div>
+    <div id="menu-save" hidden>
+      <h2>Save level</h2>
+      <label class="row"><span class="label">Name</span><input id="save-name" class="nav" type="text" maxlength="40" spellcheck="false" autocomplete="off"></label>
+      <p class="hint" id="save-msg"></p>
+      <div class="buttons">
+        <button class="nav big" id="save-ok">Save</button>
+        <button class="nav" id="save-cancel">Cancel</button>
+      </div>
+    </div>
+    <div id="menu-settings" hidden>
+      <h2>Settings</h2>
+      <div id="settings-root"></div>
+      <div class="buttons"><button class="nav" id="m-back">Back</button></div>
+    </div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="shared.js"></script>
+<script src="settings.js"></script>
+<script src="touch.js"></script>
+<script src="levels.js"></script>
+<script src="play.js"></script>
+</body>
+</html>

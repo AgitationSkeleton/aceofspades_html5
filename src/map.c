@@ -40,6 +40,7 @@
 #include "config.h"
 #include "channel.h"
 #include "entitysystem.h"
+#include "web_api.h"
 
 int map_size_x = 512;
 int map_size_y = 64;
@@ -456,6 +457,8 @@ void map_collapsing_update(float dt) {
 }
 
 void map_update_physics(int x, int y, int z) {
+	if(!web_block_physics)   // (the host's "block physics" rule is off: nothing falls)
+		return;
 	if(x + 1 < map_size_x && !map_isair(x + 1, y, z))
 		channel_put(&map_work_queue, &(struct map_work_packet) {.x = x + 1, .y = y, .z = z});
 	if(x >= 1 && !map_isair(x - 1, y, z))
@@ -720,8 +723,35 @@ void map_save_file(const char* filename) {
 	pthread_rwlock_unlock(&map_lock);
 }
 
+#ifdef __EMSCRIPTEN__
+/*
+	Single-threaded: no copy needed. libvxl_copy_chunk() copies the whole map's geometry
+	bitmap (2 MB) for every chunk, which made a map load copy about 2 GB. The "copy" here
+	points into the live map instead (the chunk's block list is kept sorted by libvxl).
+*/
+void map_copy_blocks(struct libvxl_chunk_copy* copy, size_t x, size_t y) {
+	size_t per_row = (map.width + LIBVXL_CHUNK_SIZE - 1) / LIBVXL_CHUNK_SIZE;
+	struct libvxl_chunk* c = map.chunks + (x / LIBVXL_CHUNK_SIZE) + (y / LIBVXL_CHUNK_SIZE) * per_row;
+	copy->width = map.width;
+	copy->height = map.height;
+	copy->depth = map.depth;
+	copy->geometry = map.geometry;
+	copy->blocks_sorted = c->blocks;
+	copy->blocks_sorted_count = c->index;
+}
+
+void map_release_blocks(struct libvxl_chunk_copy* copy) {
+	copy->geometry = NULL;
+	copy->blocks_sorted = NULL;
+}
+#else
 void map_copy_blocks(struct libvxl_chunk_copy* copy, size_t x, size_t y) {
 	pthread_rwlock_rdlock(&map_lock);
 	libvxl_copy_chunk(&map, copy, x, y);
 	pthread_rwlock_unlock(&map_lock);
 }
+
+void map_release_blocks(struct libvxl_chunk_copy* copy) {
+	libvxl_copy_chunk_destroy(copy);
+}
+#endif

@@ -155,7 +155,11 @@ static int config_read_key(void* user, const char* section, const char* name, co
 		} else if(!strcmp(name, "ambient_occlusion")) {
 			settings.ambient_occlusion = atoi(value);
 		} else if(!strcmp(name, "camera_fov")) {
+#ifdef __EMSCRIPTEN__
+			settings.camera_fov = fmax(fmin(atof(value), 110.0F), 50.0F);
+#else
 			settings.camera_fov = fmax(fmin(atof(value), CAMERA_MAX_FOV), CAMERA_DEFAULT_FOV);
+#endif
 		} else if(!strcmp(name, "hold_down_sights")) {
 			settings.hold_down_sights = atoi(value);
 		} else if(!strcmp(name, "chat_shadow")) {
@@ -163,6 +167,12 @@ static int config_read_key(void* user, const char* section, const char* name, co
 		} else if(!strcmp(name, "show_player_arms")) {
 			settings.player_arms = atoi(value);
 		}
+#ifdef __EMSCRIPTEN__
+		// browser build: shorter view (and fog) distance for slow devices
+		else if(!strcmp(name, "render_distance")) {
+			settings.render_distance = fmax(fmin(atof(value), 128.0F), 32.0F);
+		}
+#endif
 	}
 	if(!strcmp(section, "controls")) {
 		for(int k = 0; k < list_size(&config_keys); k++) {
@@ -332,6 +342,8 @@ void config_reload() {
 	config_register_key(WINDOW_KEY_SELECT1, SDLK_1, NULL, 0, NULL, NULL);
 	config_register_key(WINDOW_KEY_SELECT2, SDLK_2, NULL, 0, NULL, NULL);
 	config_register_key(WINDOW_KEY_SELECT3, SDLK_3, NULL, 0, NULL, NULL);
+	config_register_key(WINDOW_KEY_SELECT4, SDLK_4, NULL, 0, NULL, NULL);
+	config_register_key(WINDOW_KEY_SELECT5, SDLK_5, NULL, 0, NULL, NULL);
 #endif
 
 #ifdef USE_GLFW
@@ -382,6 +394,13 @@ void config_reload() {
 	config_register_key(WINDOW_KEY_SELECT1, GLFW_KEY_1, NULL, 0, NULL, NULL);
 	config_register_key(WINDOW_KEY_SELECT2, GLFW_KEY_2, NULL, 0, NULL, NULL);
 	config_register_key(WINDOW_KEY_SELECT3, GLFW_KEY_3, NULL, 0, NULL, NULL);
+	config_register_key(WINDOW_KEY_SELECT4, GLFW_KEY_4, NULL, 0, NULL, NULL);
+	config_register_key(WINDOW_KEY_SELECT5, GLFW_KEY_5, NULL, 0, NULL, NULL);
+#ifdef __EMSCRIPTEN__
+	// Emscripten's GLFW reports Enter as KP_ENTER and Shift/Ctrl as the right-hand keys
+	config_register_key(WINDOW_KEY_ENTER, GLFW_KEY_KP_ENTER, NULL, 0, NULL, NULL);
+	config_register_key(WINDOW_KEY_SHIFT, GLFW_KEY_RIGHT_SHIFT, NULL, 0, NULL, NULL);
+#endif
 #endif
 
 	list_sort(&config_keys, config_key_cmp);

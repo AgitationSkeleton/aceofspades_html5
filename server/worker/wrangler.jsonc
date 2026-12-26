@@ -1,0 +1,30 @@
+// The Ace of Spades lobby + score server as a Cloudflare Worker (the same rooms and scores as
+// server/relay.mjs, from server/lobby-core.mjs). Deployed at aceserver.viosarcade.xyz.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "aceofspades-server",
+	"main": "src/index.js",
+	"compatibility_date": "2026-09-01",
+	"observability": { "enabled": true },
+	"durable_objects": {
+		"bindings": [
+			{ "name": "LOBBY", "class_name": "Lobby" },
+			{ "name": "ROOM", "class_name": "LobbyRoom" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["Lobby", "LobbyRoom"] }
+	],
+	"vars": {
+		// Pages that may make rooms, join them and post scores (a trailing :* allows any port);
+		// https://localhost is the Android app (mobile/).
+		// Local tests: .dev.vars adds localhost for `wrangler dev`.
+		"ALLOWED_ORIGINS": "https://aceofspades.viosarcade.xyz,https://aosrelay.viosarcade.xyz,https://localhost",
+		// Links in Discord posts (the webhook itself is the secret DISCORD_WEBHOOK)
+		"SITE_URL": "https://aceofspades.viosarcade.xyz"
+	},
+	"routes": [
+		{ "pattern": "aceserver.viosarcade.xyz", "custom_domain": true }
+	],
+	"workers_dev": true
+}

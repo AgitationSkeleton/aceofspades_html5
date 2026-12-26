@@ -1,0 +1,29 @@
+{
+  "name": "aceofspades-html5",
+  "productName": "Ace of Spades",
+  "version": "1.0.0",
+  "description": "Ace of Spades HTML5 for desktop: the website's game with no browser, updating itself from GitHub Releases.",
+  "author": "Vio",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/AgitationSkeleton/aceofspades_html5",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:dir": "electron-builder --dir --publish never",
+    "release": "electron-builder --publish always",
+    "test": "node --test test/policy.test.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "allowScripts": {
+    "electron@38.8.6": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

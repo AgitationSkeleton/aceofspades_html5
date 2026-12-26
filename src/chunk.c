@@ -33,9 +33,16 @@
 #include "map.h"
 #include "camera.h"
 #include "tesselator.h"
+#include "web_api.h"
 #include "chunk.h"
 #include "channel.h"
 #include "utils.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include "network.h"
+#include "player.h"
+#include "hud.h"
+#endif
 
 struct chunk chunks[CHUNKS_PER_DIM * CHUNKS_PER_DIM];
 
@@ -589,7 +596,7 @@ void chunk_generate_naive(struct libvxl_chunk_copy* blocks, struct tesselator* t
 		int g = green(col);
 		int b = red(col);
 
-		float shade = solid_sunblock(blocks, x, y, z);
+		float shade = (y == 0 && web_env_lava) ? 1.0F : solid_sunblock(blocks, x, y, z);   // (lava glows)
 		r *= shade;
 		g *= shade;
 		b *= shade;
@@ -809,70 +816,109 @@ void chunk_update_all() {
 	}
 }
 
-void chunk_rebuild_all() {
 #ifdef __EMSCRIPTEN__
-	/* Emscripten has no worker threads - build all chunks synchronously */
-	for(int k = CHUNKS_PER_DIM / 2; k >= 0; k--) {
-		for(int i = k; i < CHUNKS_PER_DIM - k; i++) {
-			struct chunk* build[] = {
-				chunks + i + k * CHUNKS_PER_DIM,
-				chunks + i + (CHUNKS_PER_DIM - k - 1) * CHUNKS_PER_DIM,
-				chunks + k + i * CHUNKS_PER_DIM,
-				chunks + (CHUNKS_PER_DIM - k - 1) + i * CHUNKS_PER_DIM,
-			};
+/*
+	Browser build: no worker threads, so chunk meshes are built on the main thread, a few
+	per frame within a time budget, nearest to the camera first. A fresh map shows up
+	around the player at once instead of freezing the page until all 1024 chunks are done.
+*/
+static uint8_t chunk_pending[CHUNKS_PER_DIM * CHUNKS_PER_DIM];
+static int chunk_pending_count = 0;
+static double chunk_web_build_ms = 0.0;
+static int chunk_web_built = 0;
 
-			for(size_t j = 0; j < sizeof(build) / sizeof(*build); j++) {
-				struct chunk* c = build[j];
-				struct chunk_result_packet result;
-				result.chunk = c;
-				result.minimap_data = malloc(CHUNK_SIZE * CHUNK_SIZE * sizeof(uint32_t));
-				tesselator_create(&result.tesselator, VERTEX_INT, 0);
+static void chunk_web_build(struct chunk* c) {
+	struct chunk_result_packet result;
+	result.chunk = c;
+	result.minimap_data = malloc(CHUNK_SIZE * CHUNK_SIZE * sizeof(uint32_t));
+	tesselator_create(&result.tesselator, VERTEX_INT, 0);
 
-				struct libvxl_chunk_copy blocks;
-				map_copy_blocks(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE);
+	struct libvxl_chunk_copy blocks;
+	map_copy_blocks(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE);
 
-				if(settings.greedy_meshing)
-					chunk_generate_greedy(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE, &result.tesselator,
-										  &result.max_height);
-				else
-					chunk_generate_naive(&blocks, &result.tesselator, &result.max_height, settings.ambient_occlusion);
+	if(settings.greedy_meshing)
+		chunk_generate_greedy(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE, &result.tesselator, &result.max_height);
+	else
+		chunk_generate_naive(&blocks, &result.tesselator, &result.max_height, settings.ambient_occlusion);
 
-				size_t chunk_x = c->x * CHUNK_SIZE;
-				size_t chunk_y = c->y * CHUNK_SIZE;
-				uint32_t last_position = 0;
-				for(int m = blocks.blocks_sorted_count - 1; m >= 0; m--) {
-					struct libvxl_block* blk = blocks.blocks_sorted + m;
-					if(blk->position != last_position || m == blocks.blocks_sorted_count - 1) {
-						last_position = blk->position;
-						int bx = key_getx(blk->position);
-						int bz = key_gety(blk->position);
-						uint32_t* out = result.minimap_data + (bx - chunk_x + (bz - chunk_y) * CHUNK_SIZE);
-						if((bx % 64) > 0 && (bz % 64) > 0)
-							*out = rgb2bgr(blk->color) | 0xFF000000;
-						else
-							*out = rgba(255, 255, 255, 255);
-					}
-				}
-
-				libvxl_copy_chunk_destroy(&blocks);
-
-				if(!c->created) {
-					glx_displaylist_create(&c->display_list, true, false);
-					c->created = true;
-				}
-				c->max_height = result.max_height;
-				c->updated = false;
-				tesselator_glx(&result.tesselator, &c->display_list);
-				glBindTexture(GL_TEXTURE_2D, texture_minimap.texture_id);
-				glTexSubImage2D(GL_TEXTURE_2D, 0, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE,
-								CHUNK_SIZE, CHUNK_SIZE, GL_RGBA, GL_UNSIGNED_BYTE, result.minimap_data);
-				glBindTexture(GL_TEXTURE_2D, 0);
-				tesselator_free(&result.tesselator);
-				free(result.minimap_data);
-			}
+	size_t chunk_x = c->x * CHUNK_SIZE;
+	size_t chunk_y = c->y * CHUNK_SIZE;
+	uint32_t last_position = 0;
+	for(int m = blocks.blocks_sorted_count - 1; m >= 0; m--) {
+		struct libvxl_block* blk = blocks.blocks_sorted + m;
+		if(blk->position != last_position || m == blocks.blocks_sorted_count - 1) {
+			last_position = blk->position;
+			int bx = key_getx(blk->position);
+			int bz = key_gety(blk->position);
+			uint32_t* out = result.minimap_data + (bx - chunk_x + (bz - chunk_y) * CHUNK_SIZE);
+			if((bx % 64) > 0 && (bz % 64) > 0)
+				*out = rgb2bgr(blk->color) | 0xFF000000;
+			else
+				*out = rgba(255, 255, 255, 255);
 		}
 	}
+
+	map_release_blocks(&blocks);
+
+	if(!c->created) {
+		glx_displaylist_create(&c->display_list, true, false);
+		c->created = true;
+	}
+	c->max_height = result.max_height;
+	c->updated = false;
+	tesselator_glx(&result.tesselator, &c->display_list);
+	glBindTexture(GL_TEXTURE_2D, texture_minimap.texture_id);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE, GL_RGBA,
+					GL_UNSIGNED_BYTE, result.minimap_data);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	tesselator_free(&result.tesselator);
+	free(result.minimap_data);
+}
+
+// builds pending chunks, nearest first, for up to budget_ms
+static void chunk_web_build_pending(double budget_ms) {
+	double start = emscripten_get_now();
+	while(chunk_pending_count > 0 && emscripten_get_now() - start < budget_ms) {
+		int best = -1;
+		float best_d = 0.0F;
+		for(int k = 0; k < CHUNKS_PER_DIM * CHUNKS_PER_DIM; k++) {
+			if(!chunk_pending[k])
+				continue;
+			// distance on the wrapping map
+			float dx = fabsf((k % CHUNKS_PER_DIM + 0.5F) * CHUNK_SIZE - camera_x);
+			float dz = fabsf((k / CHUNKS_PER_DIM + 0.5F) * CHUNK_SIZE - camera_z);
+			dx = fminf(dx, map_size_x - dx);
+			dz = fminf(dz, map_size_z - dz);
+			float d = dx * dx + dz * dz;
+			if(best < 0 || d < best_d) {
+				best = k;
+				best_d = d;
+			}
+		}
+		chunk_pending[best] = 0;
+		chunk_pending_count--;
+		double t = emscripten_get_now();
+		chunk_web_build(chunks + best);
+		chunk_web_build_ms += emscripten_get_now() - t;
+		chunk_web_built++;
+		if(chunk_pending_count == 0)
+			log_warn("map meshes: %d chunks in %.0f ms of build time", chunk_web_built, chunk_web_build_ms);
+	}
+}
+
+int chunk_web_pending(void) {
+	return chunk_pending_count;
+}
+
+void chunk_rebuild_all() {
+	for(int k = 0; k < CHUNKS_PER_DIM * CHUNKS_PER_DIM; k++)
+		chunk_pending[k] = 1;
+	chunk_pending_count = CHUNKS_PER_DIM * CHUNKS_PER_DIM;
+	chunk_web_build_ms = 0.0;
+	chunk_web_built = 0;
+}
 #else
+void chunk_rebuild_all() {
 	channel_clear(&chunk_work_queue);
 
 	for(int k = CHUNKS_PER_DIM / 2; k >= 0; k--) {
@@ -894,8 +940,8 @@ void chunk_rebuild_all() {
 			}
 		}
 	}
-#endif
 }
+#endif
 
 void chunk_block_update(int x, int y, int z) {
 	struct chunk* c = chunks + (x / CHUNK_SIZE) + (z / CHUNK_SIZE) * CHUNKS_PER_DIM;
@@ -928,55 +974,9 @@ static bool iterate_chunk_updates(void* key, void* value, void* user) {
 #ifdef __EMSCRIPTEN__
 static bool iterate_chunk_updates_sync(void* key, void* value, void* user) {
 	struct chunk_work_packet* work = (struct chunk_work_packet*)value;
-
-	struct chunk_result_packet result;
-	result.chunk = work->chunk;
-	result.minimap_data = malloc(CHUNK_SIZE * CHUNK_SIZE * sizeof(uint32_t));
-	tesselator_create(&result.tesselator, VERTEX_INT, 0);
-
-	struct libvxl_chunk_copy blocks;
-	map_copy_blocks(&blocks, work->chunk_x * CHUNK_SIZE, work->chunk_y * CHUNK_SIZE);
-
-	if(settings.greedy_meshing)
-		chunk_generate_greedy(&blocks, work->chunk_x * CHUNK_SIZE, work->chunk_y * CHUNK_SIZE, &result.tesselator,
-							  &result.max_height);
-	else
-		chunk_generate_naive(&blocks, &result.tesselator, &result.max_height, settings.ambient_occlusion);
-
-	size_t chunk_x = work->chunk_x * CHUNK_SIZE;
-	size_t chunk_y = work->chunk_y * CHUNK_SIZE;
-	uint32_t last_position = 0;
-	for(int k = blocks.blocks_sorted_count - 1; k >= 0; k--) {
-		struct libvxl_block* blk = blocks.blocks_sorted + k;
-		if(blk->position != last_position || k == blocks.blocks_sorted_count - 1) {
-			last_position = blk->position;
-			int bx = key_getx(blk->position);
-			int bz = key_gety(blk->position);
-			uint32_t* out = result.minimap_data + (bx - chunk_x + (bz - chunk_y) * CHUNK_SIZE);
-			if((bx % 64) > 0 && (bz % 64) > 0)
-				*out = rgb2bgr(blk->color) | 0xFF000000;
-			else
-				*out = rgba(255, 255, 255, 255);
-		}
-	}
-
-	libvxl_copy_chunk_destroy(&blocks);
-
-	/* Upload result directly */
-	if(!result.chunk->created) {
-		glx_displaylist_create(&result.chunk->display_list, true, false);
-		result.chunk->created = true;
-	}
-	result.chunk->max_height = result.max_height;
-	result.chunk->updated = false;
-	tesselator_glx(&result.tesselator, &result.chunk->display_list);
-	glBindTexture(GL_TEXTURE_2D, texture_minimap.texture_id);
-	glTexSubImage2D(GL_TEXTURE_2D, 0, result.chunk->x * CHUNK_SIZE, result.chunk->y * CHUNK_SIZE,
-					CHUNK_SIZE, CHUNK_SIZE, GL_RGBA, GL_UNSIGNED_BYTE, result.minimap_data);
-	glBindTexture(GL_TEXTURE_2D, 0);
-	tesselator_free(&result.tesselator);
-	free(result.minimap_data);
-
+	int index = work->chunk - chunks;
+	if(!chunk_pending[index]) // (a chunk still waiting for its first build gets the change then)
+		chunk_web_build(work->chunk);
 	return true;
 }
 #endif
@@ -985,6 +985,11 @@ void chunk_queue_blocks() {
 #ifdef __EMSCRIPTEN__
 	ht_iterate(&chunk_block_queue, NULL, iterate_chunk_updates_sync);
 	ht_clear(&chunk_block_queue);
+	if(chunk_pending_count > 0) {
+		// 6 ms a frame while playing, 30 while on the team / gun screens or spectating
+		int playing = network_logged_in && players[local_player_id].alive && screen_current == SCREEN_NONE;
+		chunk_web_build_pending(playing ? 6.0 : 30.0);
+	}
 #else
 	pthread_mutex_lock(&chunk_block_queue_lock);
 	ht_iterate(&chunk_block_queue, NULL, iterate_chunk_updates);

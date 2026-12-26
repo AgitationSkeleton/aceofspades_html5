@@ -26,6 +26,7 @@
 #include "map.h"
 #include "tracer.h"
 #include "hud.h"
+#include "web_api.h"
 
 float weapon_reload_start, weapon_last_shot;
 unsigned char weapon_reload_inprogress = 0;
@@ -38,10 +39,14 @@ void weapon_update() {
 		case WEAPON_SMG: t = 2.5F; break;
 		case WEAPON_SHOTGUN: t = 0.5F * bullets; break;
 	}
+	// (Zombie Infection's Last Man Standing bonus: fires and reloads half as fast again; the host agrees)
+	float boost = web_boost(local_player_id);
+	delay /= boost;
+	t /= boost;
 
 	if(weapon_reload_inprogress) {
 		if(players[local_player_id].weapon == WEAPON_SHOTGUN) {
-			if(window_time() - weapon_reload_start >= 0.5F) {
+			if(window_time() - weapon_reload_start >= 0.5F / boost) {
 				local_player_ammo++;
 				local_player_ammo_reserved--;
 

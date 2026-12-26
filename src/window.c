@@ -37,6 +37,10 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "web_api.h"
+#define WEB_BLOCKED() (web_paused)
+#else
+#define WEB_BLOCKED() (0)
 #endif
 
 #ifdef OS_HAIKU
@@ -66,6 +70,8 @@ void window_textinput(int allow) { }
 void window_setmouseloc(double x, double y) { }
 
 static void window_impl_mouseclick(GLFWwindow* window, int button, int action, int mods) {
+	if(WEB_BLOCKED())
+		return;
 	int b = 0;
 	switch(button) {
 		case GLFW_MOUSE_BUTTON_LEFT: b = WINDOW_MOUSE_LMB; break;
@@ -87,6 +93,8 @@ static void window_impl_mouse(GLFWwindow* window, double x, double y) {
 		mouse(hud_window, x, y);
 }
 static void window_impl_mousescroll(GLFWwindow* window, double xoffset, double yoffset) {
+	if(WEB_BLOCKED())
+		return;
 	mouse_scroll(hud_window, xoffset, yoffset);
 }
 static void window_impl_error(int i, const char* s) {
@@ -96,9 +104,13 @@ static void window_impl_reshape(GLFWwindow* window, int width, int height) {
 	reshape(hud_window, width, height);
 }
 static void window_impl_textinput(GLFWwindow* window, unsigned int codepoint) {
+	if(WEB_BLOCKED())
+		return;
 	text_input(hud_window, codepoint);
 }
 static void window_impl_keys(GLFWwindow* window, int key, int scancode, int action, int mods) {
+	if(WEB_BLOCKED())
+		return;
 	int count = config_key_translate(key, 0, NULL);
 
 	int a = -1;
@@ -116,11 +128,11 @@ static void window_impl_keys(GLFWwindow* window, int key, int scancode, int acti
 			keys(hud_window, results[k], scancode, a, mods & GLFW_MOD_CONTROL);
 
 			if(hud_active->input_keyboard)
-				hud_active->input_keyboard(results[k], action, mods & GLFW_MOD_CONTROL, key);
+				hud_active->input_keyboard(results[k], a, mods & GLFW_MOD_CONTROL, key);
 		}
 	} else {
 		if(hud_active->input_keyboard)
-			hud_active->input_keyboard(WINDOW_KEY_UNKNOWN, action, mods & GLFW_MOD_CONTROL, key);
+			hud_active->input_keyboard(WINDOW_KEY_UNKNOWN, a, mods & GLFW_MOD_CONTROL, key);
 	}
 }
 
@@ -206,7 +218,9 @@ void window_init() {
 	glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
 #endif
 
-	glfwSetJoystickCallback(window_impl_joystick);
+#ifndef __EMSCRIPTEN__
+	glfwSetJoystickCallback(window_impl_joystick); // the page reads gamepads itself (web/client.js)
+#endif
 
 	if(settings.multisamples > 0) {
 		glfwWindowHint(GLFW_SAMPLES, settings.multisamples);
@@ -244,8 +258,10 @@ void window_init() {
 	glfwSetScrollCallback(hud_window->impl, window_impl_mousescroll);
 	glfwSetCharCallback(hud_window->impl, window_impl_textinput);
 
+#ifndef __EMSCRIPTEN__
 	if(glfwRawMouseMotionSupported())
 		glfwSetInputMode(hud_window->impl, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+#endif
 }
 
 void window_fromsettings() {

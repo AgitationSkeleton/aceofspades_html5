@@ -87,6 +87,8 @@ enum window_keys {
 	WINDOW_KEY_SELECT1,
 	WINDOW_KEY_SELECT2,
 	WINDOW_KEY_SELECT3,
+	WINDOW_KEY_SELECT4,   // (3 and 4 team games)
+	WINDOW_KEY_SELECT5,
 };
 
 enum {

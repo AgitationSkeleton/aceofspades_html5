@@ -26,6 +26,7 @@
 #include "matrix.h"
 #include "cameracontroller.h"
 #include "config.h"
+#include "web_api.h"
 
 int cameracontroller_bodyview_mode = 0;
 int cameracontroller_bodyview_player = 0;
@@ -129,6 +130,15 @@ void cameracontroller_fps(float dt) {
 		}
 
 		players[local_player_id].input.keys.sprint = window_key_down(WINDOW_KEY_SPRINT);
+#ifdef __EMSCRIPTEN__
+		{
+			static int space_was = 0;   // (its own memory: the pad and touch code rewrite keys.jump)
+			int space = window_key_down(WINDOW_KEY_SPACE);
+			if(space && !space_was)
+				web_jump_pressed();
+			space_was = space;
+		}
+#endif
 		players[local_player_id].input.keys.jump = window_key_down(WINDOW_KEY_SPACE);
 		players[local_player_id].input.keys.sneak = window_key_down(WINDOW_KEY_SNEAK);
 
@@ -141,7 +151,9 @@ void cameracontroller_fps(float dt) {
 	camera_y = players[local_player_id].physics.eye.y + player_height(&players[local_player_id]);
 	camera_z = players[local_player_id].physics.eye.z;
 
-	if(window_key_down(WINDOW_KEY_SPRINT) && chat_input_mode == CHAT_NO_INPUT) {
+	// (the host's "fire while sprinting" rule keeps the gun up on the run)
+	if(window_key_down(WINDOW_KEY_SPRINT) && chat_input_mode == CHAT_NO_INPUT
+	   && !(web_sprint_fire && players[local_player_id].held_item == TOOL_GUN)) {
 		players[local_player_id].item_disabled = window_time();
 	} else {
 		if(window_time() - players[local_player_id].item_disabled < 0.4F && !players[local_player_id].items_show) {
@@ -279,6 +291,13 @@ void cameracontroller_spectator(float dt) {
 		camera_x = p->physics.eye.x;
 		camera_y = p->physics.eye.y + player_height(p);
 		camera_z = p->physics.eye.z;
+#ifdef __EMSCRIPTEN__
+		if(web_screensaver_on()) {   // (the screensaver: a steady view, not every step of a remote player)
+			float e[3];
+			web_screensaver_eye(cameracontroller_bodyview_player, e);
+			camera_x = e[0], camera_y = e[1], camera_z = e[2];
+		}
+#endif
 
 		camera_vx = p->physics.velocity.x;
 		camera_vy = p->physics.velocity.y;
@@ -367,6 +386,13 @@ void cameracontroller_bodyview(float dt) {
 		camera_x = p->physics.eye.x;
 		camera_y = p->physics.eye.y + player_height(p);
 		camera_z = p->physics.eye.z;
+#ifdef __EMSCRIPTEN__
+		if(web_screensaver_on()) {   // (the screensaver: a steady view, not every step of a remote player)
+			float e[3];
+			web_screensaver_eye(cameracontroller_bodyview_player, e);
+			camera_x = e[0], camera_y = e[1], camera_z = e[2];
+		}
+#endif
 
 		camera_vx = p->physics.velocity.x;
 		camera_vy = p->physics.velocity.y;

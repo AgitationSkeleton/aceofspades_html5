@@ -27,6 +27,7 @@
 #include "grenade.h"
 #include "map.h"
 #include "entitysystem.h"
+#include "web_api.h"
 
 struct entity_system grenades;
 
@@ -155,6 +156,10 @@ bool grenade_update_single(void* obj, void* user) {
 	struct Grenade* g = (struct Grenade*)obj;
 	float dt = *(float*)user;
 
+#ifdef __EMSCRIPTEN__
+	web_director_grenade(g->created, g->pos.x, g->pos.y, g->pos.z, g->velocity.x, g->velocity.y, g->velocity.z,
+						 window_time() - g->created > g->fuse_length);   // (the screensaver can follow it)
+#endif
 	if(window_time() - g->created > g->fuse_length) {
 		sound_create(SOUND_WORLD, grenade_inwater(g) ? &sound_explode_water : &sound_explode, g->pos.x, g->pos.y,
 					 g->pos.z);

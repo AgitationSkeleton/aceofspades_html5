@@ -33,6 +33,7 @@
 #include "matrix.h"
 #include "texture.h"
 #include "hud.h"
+#include "web_api.h"
 #include "http.h"
 #include "parson.h"
 #include "config.h"
@@ -242,6 +243,19 @@ static void hud_ingame_render3D() {
 			p_hud.orientation.z = p_hud.orientation_smooth.z = 0.0F;
 			p_hud.alive = 1;
 
+#ifdef __EMSCRIPTEN__
+			if(web_team_count > 2) {   // (3 and 4 team games: a soldier per team, in a row)
+				for(int t = 0; t < web_team_count; t++) {
+					float f = (t + 0.5F) / web_team_count - 0.5F;
+					matrix_identity(matrix_model);
+					matrix_translate(matrix_model, f * 4.2F, -2.0F, -3.4F);
+					matrix_rotate(matrix_model, -90.0F - f * 45.0F, 0.0F, 1.0F, 0.0F);
+					matrix_upload();
+					p_hud.team = t;
+					player_render(&p_hud, PLAYERS_MAX);
+				}
+			} else {
+#endif
 			p_hud.team = TEAM_1;
 			player_render(&p_hud, PLAYERS_MAX);
 			matrix_identity(matrix_model);
@@ -250,6 +264,9 @@ static void hud_ingame_render3D() {
 			matrix_upload();
 			p_hud.team = TEAM_2;
 			player_render(&p_hud, PLAYERS_MAX);
+#ifdef __EMSCRIPTEN__
+			}
+#endif
 		}
 
 		if(screen_current == SCREEN_GUN_SELECT) {
@@ -262,7 +279,8 @@ static void hud_ingame_render3D() {
 							 (model_semi.zpiv - model_semi.zsiz / 2.0F) * model_semi.scale,
 							 (model_semi.ypiv - model_semi.ysiz / 2.0F) * model_semi.scale);
 			matrix_upload();
-			kv6_render(&model_semi, team);
+			if(WEB_WEAPON_SHOWN(WEAPON_RIFLE))
+				kv6_render(&model_semi, team);
 
 			matrix_identity(matrix_model);
 			matrix_translate(matrix_model, 0.0F, -1.25F, -3.25F);
@@ -271,7 +289,8 @@ static void hud_ingame_render3D() {
 							 (model_smg.zpiv - model_smg.zsiz / 2.0F) * model_smg.scale,
 							 (model_smg.ypiv - model_smg.ysiz / 2.0F) * model_smg.scale);
 			matrix_upload();
-			kv6_render(&model_smg, team);
+			if(WEB_WEAPON_SHOWN(WEAPON_SMG))
+				kv6_render(&model_smg, team);
 
 			matrix_identity(matrix_model);
 			matrix_translate(matrix_model, 1.5F, -1.25F, -3.25F);
@@ -280,7 +299,8 @@ static void hud_ingame_render3D() {
 							 (model_shotgun.zpiv - model_shotgun.zsiz / 2.0F) * model_shotgun.scale,
 							 (model_shotgun.ypiv - model_shotgun.ysiz / 2.0F) * model_shotgun.scale);
 			matrix_upload();
-			kv6_render(&model_shotgun, team);
+			if(WEB_WEAPON_SHOWN(WEAPON_SHOTGUN))
+				kv6_render(&model_shotgun, team);
 		}
 
 		struct kv6_t* rotating_model = NULL;
@@ -451,6 +471,206 @@ static int hud_ingame_onscreencontrol(int index, char* str, int activate) {
 	return 0;
 }
 
+#ifdef __EMSCRIPTEN__
+/* the scoreboard of a 3 or 4 team game (hosted in the browser): a column per team, each headed by
+   its name and score, spectators along the bottom */
+static void multi_scoreboard(float scalef) {
+	int n = web_team_count;
+	int limit = gamestate.gamemode_type == GAMEMODE_CTF ? gamestate.gamemode.ctf.capture_limit : 0;
+	for(int t = 0; t < n; t++) {
+		int c = web_team_rgb(t);
+		glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
+		float x = settings.window_width * (2 * t + 1) / (2.0F * n);
+		char score_str[16];
+		if(web_mode == WEB_MODE_TDM && web_fraglimit)
+			sprintf(score_str, "%i-%i", web_team_score[t], web_fraglimit);
+		else if(web_mode == WEB_MODE_CTF && limit)
+			sprintf(score_str, "%i-%i", web_team_score[t], limit);
+		else
+			sprintf(score_str, "%i", web_team_score[t]);
+		font_centered(x, 487 * scalef, 36.0F * scalef, score_str);
+		font_centered(x, 451 * scalef, 18.0F * scalef, web_team_name(t) ? web_team_name(t) : "");
+	}
+	struct player_table pt[PLAYERS_MAX];
+	int connected = 0;
+	for(int k = 0; k < PLAYERS_MAX; k++)
+		if(players[k].connected) {
+			pt[connected].id = k;
+			pt[connected++].score = players[k].score;
+		}
+	qsort(pt, connected, sizeof(struct player_table), playertable_sort);
+	int rows[5] = {0};
+	float spec_x = settings.window_width * 0.1F;
+	for(int k = 0; k < connected; k++) {
+		int id = pt[k].id, t = players[id].team;
+		if(id == local_player_id)
+			glColor3f(1.0F, 1.0F, 0.0F);
+		else if(!players[id].alive)
+			glColor3f(0.6F, 0.6F, 0.6F);
+		else
+			glColor3f(1.0F, 1.0F, 1.0F);
+		char line[48];
+		if(t >= 0 && t < n) {
+			float x = settings.window_width * (2 * t + 1) / (2.0F * n);
+			float y = (427 - 18 * rows[t]) * scalef;
+			snprintf(line, sizeof line, "%s %i", players[id].name, pt[k].score);
+			if(web_intel_held_by(id) >= 0)
+				texture_draw(&texture_intel, x - font_length(18.0F * scalef, line) / 2 - 22.0F * scalef, y,
+							 18.0F * scalef, 18.0F * scalef);
+			font_centered(x, y, 18.0F * scalef, line);
+			rows[t]++;
+		} else {
+			snprintf(line, sizeof line, "%s  ", players[id].name);
+			font_render(spec_x, 120 * scalef, 18.0F * scalef, line);
+			spec_x += font_length(18.0F * scalef, line);
+		}
+	}
+}
+#endif
+
+#ifdef __EMSCRIPTEN__
+/* free-for-all: no teams, one list by frags, headed by your frags and the leader's */
+static void dm_scoreboard(float scalef) {
+	struct player_table pt[PLAYERS_MAX];
+	int connected = 0;
+	for(int k = 0; k < PLAYERS_MAX; k++)
+		if(players[k].connected && players[k].team != TEAM_SPECTATOR) {
+			pt[connected].id = k;
+			pt[connected++].score = players[k].score;
+		}
+	qsort(pt, connected, sizeof(struct player_table), playertable_sort);
+	char line[48];
+	glColor3f(1.0F, 1.0F, 0.0F);
+	if(web_fraglimit)
+		snprintf(line, sizeof line, "You %i   Leader %i   (to %i)", gamestate.gamemode.ctf.team_1_score,
+				 gamestate.gamemode.ctf.team_2_score > gamestate.gamemode.ctf.team_1_score ? gamestate.gamemode.ctf.team_2_score
+																		  : gamestate.gamemode.ctf.team_1_score,
+				 web_fraglimit);
+	else
+		snprintf(line, sizeof line, "Free-for-all");
+	font_centered(settings.window_width / 2.0F, 470 * scalef, 27.0F * scalef, line);
+	for(int k = 0; k < connected && k < 20; k++) {
+		int id = pt[k].id;
+		// each name in that player's own colour (dimmer while dead); yours marked with >
+		int c = web_player_color(id);
+		if(c < 0)
+			c = 0xFFFFFF;
+		float dim = players[id].alive ? 1.0F : 0.55F;
+		glColor3ub(((c >> 16) & 255) * dim, ((c >> 8) & 255) * dim, (c & 255) * dim);
+		float y = (427 - 18 * k) * scalef;
+		char name[40];
+		snprintf(name, sizeof name, "%s%s", id == local_player_id ? "> " : "", players[id].name);
+		font_render(settings.window_width / 2.0F - font_length(18.0F * scalef, name) - 10 * scalef, y, 18.0F * scalef, name);
+		snprintf(line, sizeof line, "%i", pt[k].score);
+		font_render(settings.window_width / 2.0F + 10 * scalef, y, 18.0F * scalef, line);
+	}
+}
+#endif
+
+#ifdef __EMSCRIPTEN__
+/* Zombie Infection: the clock (or the wait for the first zombies, or who won) between how many
+   survivors and zombies are left, in each team's colour */
+static void zombie_banner(float scalef, float y, float size) {
+	char line[64];
+	int secs = (int)ceilf(fmaxf(0.0F, web_zstate.end - window_time()));
+	float mid = settings.window_width / 2.0F;
+	if(web_zstate.phase == 0) {
+		glColor3f(1.0F, 1.0F, 0.0F);
+		snprintf(line, sizeof line, "The infection starts in %i", secs);
+		font_centered(mid, y, size, line);
+		return;
+	}
+	if(web_zstate.phase == 2) {
+		int w = web_zstate.winner == 1;
+		if(w)
+			glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
+		else
+			glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
+		snprintf(line, sizeof line, w ? "%s win! Nobody survived" : "%s win! Time is up", w ? gamestate.team_2.name : gamestate.team_1.name);
+		font_centered(mid, y, size, line);
+		return;
+	}
+	char t[16];
+	snprintf(t, sizeof t, "%i:%02i", secs / 60, secs % 60);
+	float half = font_length(size, t) / 2.0F + 16.0F * scalef;
+	if(secs <= 30)
+		glColor3f(1.0F, 0.3F, 0.3F);
+	else
+		glColor3f(1.0F, 1.0F, 1.0F);
+	font_centered(mid, y, size, t);
+	glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
+	snprintf(line, sizeof line, "%s %i", gamestate.team_1.name, web_zstate.survivors);
+	font_render(mid - half - font_length(size, line), y, size, line);
+	glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
+	snprintf(line, sizeof line, "%i %s", web_zstate.zombies, gamestate.team_2.name);
+	font_render(mid + half, y, size, line);
+	glColor3f(1.0F, 1.0F, 1.0F);
+}
+
+// at the top of the screen while playing, and who the last man standing is
+static void zombie_hud(float scalef) {
+	if(web_mode != WEB_MODE_ZOMBIE || !network_logged_in)
+		return;
+	zombie_banner(scalef, settings.window_height - 6.0F * scalef, 18.0F * scalef);
+	int l = web_zstate.lms;
+	if(web_zstate.phase == 1 && l >= 0 && players[l].connected) {
+		char line[48];
+		if(l == local_player_id)
+			snprintf(line, sizeof line, "You are the last man standing!");
+		else
+			snprintf(line, sizeof line, "Last man standing: %s", players[l].name);
+		glColor3ub(255, 176, 48);
+		font_centered(settings.window_width / 2.0F, settings.window_height - 26.0F * scalef, 18.0F * scalef, line);
+		glColor3f(1.0F, 1.0F, 1.0F);
+	}
+}
+
+// the scoreboard: the banner, then the survivors and the zombies in two columns (kills each)
+static void zombie_scoreboard(float scalef) {
+	zombie_banner(scalef, 487 * scalef, 27.0F * scalef);
+	struct player_table pt[PLAYERS_MAX];
+	int connected = 0;
+	for(int k = 0; k < PLAYERS_MAX; k++)
+		if(players[k].connected) {
+			pt[connected].id = k;
+			pt[connected++].score = players[k].score;
+		}
+	qsort(pt, connected, sizeof(struct player_table), playertable_sort);
+	for(int t = 0; t < 2; t++) {
+		if(t)
+			glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
+		else
+			glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
+		char head[32];
+		snprintf(head, sizeof head, "%s (%i)", t ? gamestate.team_2.name : gamestate.team_1.name,
+				 t ? web_zstate.zombies : web_zstate.survivors);
+		font_centered(settings.window_width * (t ? 0.75F : 0.25F), 451 * scalef, 18.0F * scalef, head);
+	}
+	int rows[2] = {0};
+	float spec_x = settings.window_width * 0.1F;
+	for(int k = 0; k < connected; k++) {
+		int id = pt[k].id, t = players[id].team;
+		if(id == local_player_id)
+			glColor3f(1.0F, 1.0F, 0.0F);
+		else if(!players[id].alive)
+			glColor3f(0.6F, 0.6F, 0.6F);
+		else
+			glColor3f(1.0F, 1.0F, 1.0F);
+		char line[48];
+		if(t == TEAM_1 || t == TEAM_2) {
+			float x = settings.window_width * (t == TEAM_2 ? 0.75F : 0.25F);
+			snprintf(line, sizeof line, "%s%s %i", id == web_zstate.lms ? "* " : "", players[id].name, pt[k].score);
+			font_centered(x, (427 - 18 * rows[t]) * scalef, 18.0F * scalef, line);
+			rows[t]++;
+		} else {
+			snprintf(line, sizeof line, "%s  ", players[id].name);
+			font_render(spec_x, 120 * scalef, 18.0F * scalef, line);
+			spec_x += font_length(18.0F * scalef, line);
+		}
+	}
+}
+#endif
+
 static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 	// window_mousemode(camera_mode==CAMERAMODE_SELECTION?WINDOW_CURSOR_ENABLED:WINDOW_CURSOR_DISABLED);
 	hud_active->render_localplayer = players[local_player_id].team != TEAM_SPECTATOR
@@ -541,19 +761,35 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 		if(screen_current == SCREEN_TEAM_SELECT) {
 			glColor3f(1.0F, 0.0F, 0.0F);
 			char join_str[48];
+#ifdef __EMSCRIPTEN__
+			if(web_team_count > 2) {
+				for(int t = 0; t < web_team_count; t++) {
+					sprintf(join_str, "%i: %s", t + 1, web_team_name(t) ? web_team_name(t) : "");
+					font_centered(settings.window_width * (2 * t + 1) / (2.0F * web_team_count), 85 * scalef, 18.0F * scalef, join_str);
+				}
+				sprintf(join_str, "Press 1-%i to join a team, %i to spectate", web_team_count, web_team_count + 1);
+				font_centered(settings.window_width / 2.0F, 61 * scalef, 18.0F * scalef, join_str);
+			} else {
+#endif
 			sprintf(join_str, "Press 1 to join %s", gamestate.team_1.name);
 			font_centered(settings.window_width / 4.0F, 61 * scalef, 18.0F * scalef, join_str);
 			sprintf(join_str, "Press 2 to join %s", gamestate.team_2.name);
 			font_centered(settings.window_width / 4.0F * 3.0F, 61 * scalef, 18.0F * scalef, join_str);
 			font_centered(settings.window_width / 2.0F, 61 * scalef, 18.0F * scalef, "Press 3 to spectate");
+#ifdef __EMSCRIPTEN__
+			}
+#endif
 			glColor3f(1.0F, 1.0F, 1.0F);
 		}
 
 		if(screen_current == SCREEN_GUN_SELECT) {
 			glColor3f(1.0F, 0.0F, 0.0F);
-			font_centered(settings.window_width / 4.0F * 1.0F, 61 * scalef, 18.0F * scalef, "Press 1 to select");
-			font_centered(settings.window_width / 4.0F * 2.0F, 61 * scalef, 18.0F * scalef, "Press 2 to select");
-			font_centered(settings.window_width / 4.0F * 3.0F, 61 * scalef, 18.0F * scalef, "Press 3 to select");
+			if(WEB_WEAPON_SHOWN(WEAPON_RIFLE))
+				font_centered(settings.window_width / 4.0F * 1.0F, 61 * scalef, 18.0F * scalef, "Press 1 to select");
+			if(WEB_WEAPON_SHOWN(WEAPON_SMG))
+				font_centered(settings.window_width / 4.0F * 2.0F, 61 * scalef, 18.0F * scalef, "Press 2 to select");
+			if(WEB_WEAPON_SHOWN(WEAPON_SHOTGUN))
+				font_centered(settings.window_width / 4.0F * 3.0F, 61 * scalef, 18.0F * scalef, "Press 3 to select");
 			glColor3f(1.0F, 1.0F, 1.0F);
 		}
 
@@ -567,12 +803,35 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				font_select(FONT_FIXEDSYS);
 			}
 
+#ifdef __EMSCRIPTEN__
+			if(web_mode == WEB_MODE_DM) {
+				dm_scoreboard(scalef);
+				goto scoreboard_done;
+			}
+			if(web_mode == WEB_MODE_ZOMBIE) {
+				zombie_scoreboard(scalef);
+				goto scoreboard_done;
+			}
+			if(web_team_count > 2) {
+				multi_scoreboard(scalef);
+				goto scoreboard_done;
+			}
+#endif
 			char score_str[8];
 			glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
 			switch(gamestate.gamemode_type) {
 				case GAMEMODE_CTF:
 					sprintf(score_str, "%i-%i", gamestate.gamemode.ctf.team_1_score,
 							gamestate.gamemode.ctf.capture_limit);
+#ifdef __EMSCRIPTEN__
+					// Team deathmatch: team frags (to the frag limit); Creative: no score
+					if(web_mode == WEB_MODE_TDM && web_fraglimit)
+						sprintf(score_str, "%i-%i", gamestate.gamemode.ctf.team_1_score, web_fraglimit);
+					else if(web_mode == WEB_MODE_TDM)
+						sprintf(score_str, "%i", gamestate.gamemode.ctf.team_1_score);
+					else if(web_mode == WEB_MODE_CREATIVE)
+						score_str[0] = 0;
+#endif
 					break;
 				case GAMEMODE_TC: {
 					int t = 0;
@@ -593,6 +852,14 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				case GAMEMODE_CTF:
 					sprintf(score_str, "%i-%i", gamestate.gamemode.ctf.team_2_score,
 							gamestate.gamemode.ctf.capture_limit);
+#ifdef __EMSCRIPTEN__
+					if(web_mode == WEB_MODE_TDM && web_fraglimit)
+						sprintf(score_str, "%i-%i", gamestate.gamemode.ctf.team_2_score, web_fraglimit);
+					else if(web_mode == WEB_MODE_TDM)
+						sprintf(score_str, "%i", gamestate.gamemode.ctf.team_2_score);
+					else if(web_mode == WEB_MODE_CREATIVE)
+						score_str[0] = 0;
+#endif
 					break;
 				case GAMEMODE_TC: {
 					int t = 0;
@@ -656,6 +923,9 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				}
 				cntt[mul - 1]++;
 			}
+#ifdef __EMSCRIPTEN__
+		scoreboard_done:;
+#endif
 		}
 
 		int is_local = (camera_mode == CAMERAMODE_FPS) || (cameracontroller_bodyview_player == local_player_id);
@@ -674,6 +944,9 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 			}
 			font_select(FONT_FIXEDSYS);
 			glColor3f(1.0F, 1.0F, 0.0F);
+#ifdef __EMSCRIPTEN__
+			if(!web_screensaver)
+#endif
 			font_centered(settings.window_width / 2.0F, settings.window_height, 18.0F * scalef,
 						  "Click to switch players");
 			if(window_time() - local_player_death_time <= local_player_respawn_time) {
@@ -781,10 +1054,12 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 					}
 				}
 
-				texture_draw(item_mini, settings.window_width - 44.0F * scalef - off, 44.0F * scalef, 32.0F * scalef,
-							 32.0F * scalef);
-				font_render(settings.window_width - font_length(53.0F * scalef, item_mini_str) - 44.0F * scalef - off,
-							53.0F * scalef, 53.0F * scalef, item_mini_str);
+				if(!web_zombie(local_id)) {   // (a zombie has no blocks or ammo to count)
+					texture_draw(item_mini, settings.window_width - 44.0F * scalef - off, 44.0F * scalef, 32.0F * scalef,
+								 32.0F * scalef);
+					font_render(settings.window_width - font_length(53.0F * scalef, item_mini_str) - 44.0F * scalef - off,
+								53.0F * scalef, 53.0F * scalef, item_mini_str);
+				}
 				glColor3f(1.0F, 1.0F, 1.0F);
 			}
 
@@ -808,7 +1083,11 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 			}
 		}
 
+#ifdef __EMSCRIPTEN__
+		if(camera_mode != CAMERAMODE_SELECTION && !web_screensaver) {   // (the screensaver shows no chat)
+#else
 		if(camera_mode != CAMERAMODE_SELECTION) {
+#endif
 			font_select(FONT_SMALLFNT);
 
 			if(settings.chat_shadow) {
@@ -878,7 +1157,11 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 
 			font_select(FONT_FIXEDSYS);
 			glColor3f(1.0F, 1.0F, 1.0F);
+#ifdef __EMSCRIPTEN__
+		} else if(!web_screensaver) {   // (the logo and controls: not in the screensaver)
+#else
 		} else {
+#endif
 			glColor3f(1.0F, 1.0F, 1.0F);
 			texture_draw(&texture_splash, (settings.window_width - 240 * scalef) * 0.5F, 599 * scalef, 240 * scalef,
 						 180 * scalef);
@@ -931,6 +1214,11 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 			}
 		}
 
+#ifdef __EMSCRIPTEN__
+		if(camera_mode != CAMERAMODE_SELECTION && !window_key_down(WINDOW_KEY_TAB) && !web_screensaver)
+			zombie_hud(scalef);
+#endif
+
 		// draw the minimap
 		if(camera_mode != CAMERAMODE_SELECTION) {
 			glColor3f(1.0F, 1.0F, 1.0F);
@@ -952,8 +1240,9 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				font_select(FONT_FIXEDSYS);
 
 				tracer_minimap(1, scalef, minimap_x, minimap_y);
+				web_minimap_objectives(minimap_x, minimap_y, scalef);   // (3 and 4 team Capture the flag)
 
-				if(gamestate.gamemode_type == GAMEMODE_CTF) {
+				if(gamestate.gamemode_type == GAMEMODE_CTF && !web_no_objectives()) {
 					if(!gamestate.gamemode.ctf.team_1_intel) {
 						glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
 						texture_draw_rotated(
@@ -1014,10 +1303,12 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 					}
 				}
 
+				// (free-for-all: everyone is an enemy, so others show only to spectators; nobody before they spawn)
 				for(int k = 0; k < PLAYERS_MAX; k++) {
 					if(players[k].connected && players[k].alive && k != local_player_id
-					   && players[k].team != TEAM_SPECTATOR
-					   && (players[k].team == players[local_player_id].team || camera_mode == CAMERAMODE_SPECTATOR)) {
+					   && players[k].team != TEAM_SPECTATOR && (players[k].pos.x != 0.0F || players[k].pos.z != 0.0F)
+					   && ((players[k].team == players[local_player_id].team && web_player_color(k) < 0)
+						   || camera_mode == CAMERAMODE_SPECTATOR || web_lms_shown(k))) {   // (and the revealed last man)
 						switch(players[k].team) {
 							case TEAM_1:
 								glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
@@ -1025,7 +1316,18 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 							case TEAM_2:
 								glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
 								break;
+							default: {
+								int c = web_team_rgb(players[k].team);
+								if(c >= 0)
+									glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
+							}
 						}
+						if(web_player_color(k) >= 0) {
+							int c = web_player_color(k);
+							glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
+						}
+						if(web_lms_shown(k) && ((int)(window_time() * 3.0F) & 1))
+							glColor3ub(255, 176, 48);   // (the last man standing blinks)
 						float ang = -atan2(players[k].orientation.z, players[k].orientation.x) - HALFPI;
 						texture_draw_rotated(&texture_player, minimap_x + players[k].pos.x * scalef,
 											 minimap_y - players[k].pos.z * scalef, 12 * scalef, 12 * scalef, ang);
@@ -1061,7 +1363,7 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 
 				tracer_minimap(0, scalef, view_x, view_z);
 
-				if(gamestate.gamemode_type == GAMEMODE_CTF) {
+				if(gamestate.gamemode_type == GAMEMODE_CTF && !web_no_objectives()) {
 					float tent1_x = min(max(gamestate.gamemode.ctf.team_1_base.x, view_x), view_x + 128.0F) - view_x;
 					float tent1_y = min(max(gamestate.gamemode.ctf.team_1_base.y, view_z), view_z + 128.0F) - view_z;
 
@@ -1135,9 +1437,11 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 
 				for(int k = 0; k < PLAYERS_MAX; k++) {
 					if(players[k].connected && players[k].alive
-					   && (players[k].team == players[local_player_id].team
+					   && (k == local_player_id || players[k].pos.x != 0.0F || players[k].pos.z != 0.0F)
+					   && ((players[k].team == players[local_player_id].team && (k == local_player_id || web_player_color(k) < 0))
 						   || (camera_mode == CAMERAMODE_SPECTATOR
-							   && (k == local_player_id || players[k].team != TEAM_SPECTATOR)))) {
+							   && (k == local_player_id || players[k].team != TEAM_SPECTATOR))
+						   || web_lms_shown(k))) {
 						if(k == local_player_id) {
 							glColor3ub(0, 255, 255);
 						} else {
@@ -1148,7 +1452,18 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 								case TEAM_2:
 									glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
 									break;
+								default: {
+									int c = web_team_rgb(players[k].team);
+									if(c >= 0)
+										glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
+								}
 							}
+							if(web_player_color(k) >= 0) {   // (free-for-all: the player's own colour)
+								int c = web_player_color(k);
+								glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
+							}
+							if(web_lms_shown(k) && ((int)(window_time() * 3.0F) & 1))
+								glColor3ub(255, 176, 48);
 						}
 						float player_x = ((k == local_player_id) ? camera_x : players[k].pos.x) - view_x;
 						float player_y = ((k == local_player_id) ? camera_z : players[k].pos.z) - view_z;
@@ -1165,16 +1480,26 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 			}
 		}
 
-		if(player_intersection_type >= 0
+		// (a teammate's name under the crosshair; in free-for-all nobody is a teammate; not in the screensaver)
+		if(player_intersection_type >= 0 && !web_screensaver_on()
 		   && (players[local_player_id].team == TEAM_SPECTATOR
-			   || players[player_intersection_player].team == players[local_player_id].team)) {
+			   || (players[player_intersection_player].team == players[local_player_id].team
+				   && web_player_color(player_intersection_player) < 0))) {
 			font_select(FONT_SMALLFNT);
 			char* th[4] = {"torso", "head", "arms", "legs"};
 			char str[32];
 			switch(players[player_intersection_player].team) {
 				case TEAM_1: glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue); break;
 				case TEAM_2: glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue); break;
-				default: glColor3f(1.0F, 1.0F, 1.0F);
+				default: {
+					int c = web_player_color(player_intersection_player);
+					if(c < 0)
+						c = web_team_rgb(players[player_intersection_player].team);
+					if(c >= 0)
+						glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
+					else
+						glColor3f(1.0F, 1.0F, 1.0F);
+				}
 			}
 			sprintf(str, "%s's %s", players[player_intersection_player].name, th[player_intersection_type]);
 			font_centered(settings.window_width / 2.0F, settings.window_height * 0.2F, 8.0F * scalef, str);
@@ -1264,6 +1589,15 @@ static void hud_ingame_scroll(double yoffset) {
 			h += (yoffset < 0) ? 1 : -1;
 		if(h > 3)
 			h = 0;
+#ifdef __EMSCRIPTEN__
+		for(int n = 0; n < 4 && !web_tool_allowed(h); n++) {   // (tools switched off by the host)
+			h += (yoffset < 0) ? 1 : -1;
+			if(h < 0)
+				h = 3;
+			if(h > 3)
+				h = 0;
+		}
+#endif
 		players[local_player_id].held_item = h;
 		sound_create(SOUND_LOCAL, &sound_switch, 0.0F, 0.0F, 0.0F);
 		player_on_held_item_change(players + local_player_id);
@@ -1272,7 +1606,11 @@ static void hud_ingame_scroll(double yoffset) {
 
 static double last_x, last_y;
 static void hud_ingame_mouselocation(double x, double y) {
+#ifdef __EMSCRIPTEN__
+	if(show_exit || web_paused) {
+#else
 	if(show_exit) {
+#endif
 		last_x = x;
 		last_y = y;
 		return;
@@ -1496,7 +1834,21 @@ static const char* hud_ingame_completeword(const char* s) {
 	return (strlen(candidates[0].str) > 0 && candidates[0].acceptance > 0) ? candidates[0].str : NULL;
 }
 
+static void hud_ingame_keyboard_impl(int key, int action, int mods, int internal);
 static void hud_ingame_keyboard(int key, int action, int mods, int internal) {
+#ifdef __EMSCRIPTEN__
+	// the browser sends the character of the key that opened chat right after the key press:
+	// main.c text_input() drops it
+	int was_typing = chat_input_mode != CHAT_NO_INPUT;
+	hud_ingame_keyboard_impl(key, action, mods, internal);
+	if(!was_typing && chat_input_mode != CHAT_NO_INPUT)
+		web_chat_opened = window_time();
+#else
+	hud_ingame_keyboard_impl(key, action, mods, internal);
+#endif
+}
+
+static void hud_ingame_keyboard_impl(int key, int action, int mods, int internal) {
 	if(chat_input_mode != CHAT_NO_INPUT && action == WINDOW_PRESS && key == WINDOW_KEY_TAB && strlen(chat[0][0]) > 0) {
 		// autocomplete word
 		char* incomplete = strrchr(chat[0][0], ' ') + 1;
@@ -1635,28 +1987,28 @@ static void hud_ingame_keyboard(int key, int action, int mods, int internal) {
 				unsigned char tool_switch = 0;
 				switch(key) {
 					case WINDOW_KEY_TOOL1:
-						if(players[local_player_id].held_item != TOOL_SPADE) {
+						if(players[local_player_id].held_item != TOOL_SPADE && WEB_TOOL_OK(TOOL_SPADE)) {
 							local_player_lasttool = players[local_player_id].held_item;
 							players[local_player_id].held_item = TOOL_SPADE;
 							tool_switch = 1;
 						}
 						break;
 					case WINDOW_KEY_TOOL2:
-						if(players[local_player_id].held_item != TOOL_BLOCK) {
+						if(players[local_player_id].held_item != TOOL_BLOCK && WEB_TOOL_OK(TOOL_BLOCK)) {
 							local_player_lasttool = players[local_player_id].held_item;
 							players[local_player_id].held_item = TOOL_BLOCK;
 							tool_switch = 1;
 						}
 						break;
 					case WINDOW_KEY_TOOL3:
-						if(players[local_player_id].held_item != TOOL_GUN) {
+						if(players[local_player_id].held_item != TOOL_GUN && WEB_TOOL_OK(TOOL_GUN)) {
 							local_player_lasttool = players[local_player_id].held_item;
 							players[local_player_id].held_item = TOOL_GUN;
 							tool_switch = 1;
 						}
 						break;
 					case WINDOW_KEY_TOOL4:
-						if(players[local_player_id].held_item != TOOL_GRENADE) {
+						if(players[local_player_id].held_item != TOOL_GRENADE && WEB_TOOL_OK(TOOL_GRENADE)) {
 							local_player_lasttool = players[local_player_id].held_item;
 							players[local_player_id].held_item = TOOL_GRENADE;
 							tool_switch = 1;
@@ -1671,6 +2023,12 @@ static void hud_ingame_keyboard(int key, int action, int mods, int internal) {
 			}
 
 			if(screen_current == SCREEN_NONE) {
+#ifdef __EMSCRIPTEN__
+				if(key == WINDOW_KEY_CHANGETEAM && web_mode == WEB_MODE_ZOMBIE) {   // (the infection picks the teams)
+					chat_add(0, 0x0000FF, "Nobody changes team in Zombie Infection");
+					return;
+				}
+#endif
 				if(key == WINDOW_KEY_CHANGETEAM) {
 					screen_current = SCREEN_TEAM_SELECT;
 					return;
@@ -1686,7 +2044,18 @@ static void hud_ingame_keyboard(int key, int action, int mods, int internal) {
 				switch(key) {
 					case WINDOW_KEY_SELECT1: new_team = TEAM_1; break;
 					case WINDOW_KEY_SELECT2: new_team = TEAM_2; break;
-					case WINDOW_KEY_SELECT3: new_team = TEAM_SPECTATOR; break;
+					case WINDOW_KEY_SELECT3: new_team = web_team_count > 2 ? 2 : TEAM_SPECTATOR; break;
+#ifdef __EMSCRIPTEN__
+					// 3 and 4 team games: teams on 1 to N, spectate on the next number
+					case WINDOW_KEY_SELECT4:
+						if(web_team_count > 2)
+							new_team = web_team_count > 3 ? 3 : TEAM_SPECTATOR;
+						break;
+					case WINDOW_KEY_SELECT5:
+						if(web_team_count > 3)
+							new_team = TEAM_SPECTATOR;
+						break;
+#endif
 				}
 				if(new_team <= 255) {
 					if(network_logged_in) {
@@ -1731,6 +2100,12 @@ static void hud_ingame_keyboard(int key, int action, int mods, int internal) {
 					case WINDOW_KEY_SELECT2: new_gun = WEAPON_SMG; break;
 					case WINDOW_KEY_SELECT3: new_gun = WEAPON_SHOTGUN; break;
 				}
+				if(new_gun < 255 && !WEB_WEAPON_SHOWN(new_gun))
+					new_gun = 255;   // banned on this server: not offered
+#ifdef __EMSCRIPTEN__
+				if(new_gun < 255)
+					web_weapon_asked = new_gun;
+#endif
 				if(new_gun < 255) {
 					if(network_logged_in) {
 						struct PacketChangeWeapon p;
@@ -1761,6 +2136,13 @@ static void hud_ingame_keyboard(int key, int action, int mods, int internal) {
 				}
 			}
 
+#ifdef __EMSCRIPTEN__
+			// the page has its own pause menu
+			if(key == WINDOW_KEY_ESCAPE) {
+				web_event("menu", "");
+				return;
+			}
+#endif
 			if(key == WINDOW_KEY_ESCAPE) {
 				show_exit ^= 1;
 				window_mousemode(show_exit ? WINDOW_CURSOR_ENABLED : WINDOW_CURSOR_DISABLED);

@@ -14,3 +14,19 @@ Desktop.ini
 *.zip
 *.kv6
 *.dll
+/dist/
+/nongithub/
+/tests/node_modules/
+/tests/*.png
+/deps/libdeflate.h
+/server/scores.json
+/server/scores.json.tmp
+/server/worker/node_modules/
+/server/worker/.wrangler/
+
+# the map the LAN host ships with (scripts/build.sh copies it)
+!hostserver/spadesx/Resources/maps/**/*.vxl
+
+# local settings
+/server/deploy-windows/relay-settings.local.bat
+/server/worker/.dev.vars

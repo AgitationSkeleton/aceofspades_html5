@@ -32,6 +32,7 @@
 #include "model.h"
 #include "model_normals.h"
 #include "texture.h"
+#include "web_api.h"
 
 struct kv6_t model_playerdead;
 struct kv6_t model_playerhead;
@@ -136,6 +137,9 @@ void kv6_rebuild_complete() {
 	kv6_rebuild(&model_semi_casing);
 	kv6_rebuild(&model_smg_casing);
 	kv6_rebuild(&model_shotgun_casing);
+#ifdef __EMSCRIPTEN__
+	web_zombie_rebuild();   // (Zombie Infection's recoloured copies)
+#endif
 }
 
 void kv6_load(struct kv6_t* kv6, void* bytes, float scale) {
@@ -316,6 +320,59 @@ static void greedy_mesh(struct kv6_t* kv6, struct kv6_voxel* voxel, uint8_t* mar
 }
 
 static int kv6_program = -1;
+#ifdef __EMSCRIPTEN__
+/* Voxlap-style models in the browser: a small cube per voxel, each in its own colour lit by the
+   voxel's normal (Voxlap's look), as triangles. Point sprites, as on the desktop, depend on how each
+   GPU sizes points, and came out as a few huge squares on some. List 1: the team-coloured voxels. */
+static void kv6_web_cubes(struct kv6_t* kv6) {
+	static const float F[6][4][3] = {
+		{{0, 0, 0}, {0, 1, 0}, {0, 1, 1}, {0, 0, 1}}, {{1, 0, 0}, {1, 0, 1}, {1, 1, 1}, {1, 1, 0}},
+		{{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}}, {{0, 1, 0}, {1, 1, 0}, {1, 1, 1}, {0, 1, 1}},
+		{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, {{0, 0, 1}, {0, 1, 1}, {1, 1, 1}, {1, 0, 1}}};
+	static const int T[6] = {0, 1, 2, 0, 2, 3};
+	int n = kv6->voxel_count;
+	float* v[2];
+	uint8_t* c[2];
+	int cnt[2] = {0, 0};
+	for(int k = 0; k < 2; k++) {
+		v[k] = malloc(sizeof(float) * n * 36 * 3 + 1);
+		c[k] = malloc(n * 36 * 4 + 1);
+	}
+	for(int i = 0; i < n; i++) {
+		int b = red(kv6->voxels[i].color), g = green(kv6->voxels[i].color), r = blue(kv6->voxels[i].color);
+		int a = alpha(kv6->voxels[i].color);
+		int ind = ((r | g | b) == 0) ? 1 : 0;
+		// (the same light as Voxlap and the desktop point shader: half ambient, half from the top front)
+		float nx = kv6_normals[a][0], ny = -kv6_normals[a][2], nz = kv6_normals[a][1];
+		float d = (ny * -0.7071F + nz * 0.7071F);
+		d = (d < 0 ? 0 : d > 1 ? 1 : d) * 0.5F + 0.5F;
+		(void) nx;
+		float s = kv6->scale;
+		float x0 = (kv6->voxels[i].x - kv6->xpiv) * s, y0 = (kv6->voxels[i].z - kv6->zpiv) * s, z0 = (kv6->voxels[i].y - kv6->ypiv) * s;
+		// only the faces the model says can be seen (render axes: x, y up, z)
+		static const int VIS[6] = {KV6_VIS_NEG_X, KV6_VIS_POS_X, KV6_VIS_NEG_Y, KV6_VIS_POS_Y, KV6_VIS_NEG_Z, KV6_VIS_POS_Z};
+		for(int f = 0; f < 6; f++)
+			for(int t = 0; t < 6 && (kv6->voxels[i].visfaces & VIS[f]); t++) {
+				const float* p = F[f][T[t]];
+				float* o = v[ind] + cnt[ind] * 3;
+				o[0] = x0 + p[0] * s, o[1] = y0 + p[1] * s, o[2] = z0 + p[2] * s;
+				uint8_t* oc = c[ind] + cnt[ind] * 4;
+				oc[0] = ind ? 255 * d : r * d, oc[1] = ind ? 255 * d : g * d, oc[2] = ind ? 255 * d : b * d, oc[3] = 255;
+				cnt[ind]++;
+			}
+	}
+	glx_displaylist_create(kv6->display_list + 0, !kv6->colorize, false);
+	glx_displaylist_create(kv6->display_list + 1, false, false);
+	glx_displaylist_update(kv6->display_list + 0, cnt[0], GLX_DISPLAYLIST_ENHANCED, c[0], v[0], NULL);
+	glx_displaylist_update(kv6->display_list + 1, cnt[1], GLX_DISPLAYLIST_ENHANCED, NULL, v[1], NULL);
+	for(int k = 0; k < 2; k++) {
+		free(v[k]);
+		free(c[k]);
+	}
+	kv6->has_display_list = true;
+}
+#endif
+
 void kv6_render(struct kv6_t* kv6, unsigned char team) {
 	if(!kv6)
 		return;
@@ -413,6 +470,9 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 
 			kv6->has_display_list = true;
 		} else {
+#ifndef __EMSCRIPTEN__
+			// (Emscripten's GL emulation drops the vertex colors under GL_COLOR_MATERIAL lighting;
+			// the meshes carry per-face shading already, so the browser build draws them unlit)
 			glEnable(GL_LIGHTING);
 			glEnable(GL_LIGHT0);
 			glEnable(GL_COLOR_MATERIAL);
@@ -420,6 +480,7 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 			glColorMaterial(GL_FRONT, GL_AMBIENT_AND_DIFFUSE);
 #endif
 			glEnable(GL_NORMALIZE);
+#endif
 
 			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
 			glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
@@ -449,6 +510,14 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 			if(!kv6->colorize)
 				glEnable(GL_TEXTURE_2D);
 
+#ifdef __EMSCRIPTEN__
+			if(web_color_override >= 0 && team != TEAM_SPECTATOR) {   // (a player's own colour: free-for-all)
+				glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR,
+						   (float[]) {((web_color_override >> 16) & 255) * 0.75F / 255.0F,
+									  ((web_color_override >> 8) & 255) * 0.75F / 255.0F,
+									  (web_color_override & 255) * 0.75F / 255.0F, 1.0F});
+			} else
+#endif
 			switch(team) {
 				case TEAM_1:
 					glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR,
@@ -462,7 +531,15 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 										  gamestate.team_2.green * 0.75F / 255.0F,
 										  gamestate.team_2.blue * 0.75F / 255.0F, 1.0F});
 					break;
-				default: glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, (float[]) {0, 0, 0, 1});
+				default: {
+					int c = web_team_rgb(team);   // (teams 2 and 3: 3 and 4 team games)
+					if(c >= 0)
+						glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR,
+								   (float[]) {((c >> 16) & 255) * 0.75F / 255.0F, ((c >> 8) & 255) * 0.75F / 255.0F,
+											  (c & 255) * 0.75F / 255.0F, 1.0F});
+					else
+						glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, (float[]) {0, 0, 0, 1});
+				}
 			}
 
 			glx_displaylist_draw(kv6->display_list + 1, GLX_DISPLAYLIST_NORMAL);
@@ -479,6 +556,26 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 			glDisable(GL_LIGHTING);
 		}
 	} else {
+#ifdef __EMSCRIPTEN__
+		// render like on voxlap (as cubes: see kv6_web_cubes)
+		if(!kv6->has_display_list)
+			kv6_web_cubes(kv6);
+		int culled = glIsEnabled(GL_CULL_FACE);
+		glDisable(GL_CULL_FACE);
+		if(kv6->colorize)
+			glColor3f(kv6->red, kv6->green, kv6->blue);
+		glx_displaylist_draw(kv6->display_list + 0, GLX_DISPLAYLIST_ENHANCED);
+		int tc = web_color_override >= 0 && team != TEAM_SPECTATOR ? web_color_override : web_team_rgb(team);
+		if(tc >= 0)
+			glColor3ub(((tc >> 16) & 255) * 0.75F, ((tc >> 8) & 255) * 0.75F, (tc & 255) * 0.75F);
+		else
+			glColor3ub(0, 0, 0);
+		glx_displaylist_draw(kv6->display_list + 1, GLX_DISPLAYLIST_ENHANCED);
+		glColor3f(1.0F, 1.0F, 1.0F);
+		if(culled)
+			glEnable(GL_CULL_FACE);
+		return;
+#endif
 		// render like on voxlap
 		if(!kv6->has_display_list) {
 			float vertices[2][kv6->voxel_count * 3];
@@ -554,8 +651,21 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 		if(!glx_version)
 #endif
 		{
+#ifdef __EMSCRIPTEN__
+			// (the GL emulation has a fixed point size and no distance attenuation, so scale
+			// the size by the model's distance here; models are small enough for one value)
+			vec4 origin = {matrix_model[3][0], matrix_model[3][1], matrix_model[3][2], 1.0F}, eye;
+			glmc_mat4_mulv(matrix_view, origin, eye);
+			float dist = len3D(eye[0], eye[1], eye[2]);
+			glPointSize(1.414F * near_plane_height * kv6->scale * (len_x + len_y + len_z) / 3.0F
+						/ fmaxf(dist, 0.25F));
+#else
 			glPointParameterfv(GL_POINT_DISTANCE_ATTENUATION, (float[]) {0.0F, 0.0F, 1.0F});
 			glPointSize(1.414F * near_plane_height * kv6->scale * (len_x + len_y + len_z) / 3.0F);
+#endif
+#ifndef __EMSCRIPTEN__
+			// (Emscripten's GL emulation drops the vertex colors under GL_COLOR_MATERIAL lighting;
+			// the meshes carry per-face shading already, so the browser build draws them unlit)
 			glEnable(GL_LIGHTING);
 			glEnable(GL_LIGHT0);
 			glEnable(GL_COLOR_MATERIAL);
@@ -563,6 +673,7 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 			glColorMaterial(GL_FRONT, GL_AMBIENT_AND_DIFFUSE);
 #endif
 			glEnable(GL_NORMALIZE);
+#endif
 		}
 
 #ifndef OPENGL_ES
@@ -593,7 +704,13 @@ void kv6_render(struct kv6_t* kv6, unsigned char team) {
 			case TEAM_2:
 				glColor3ub(gamestate.team_2.red * 0.75F, gamestate.team_2.green * 0.75F, gamestate.team_2.blue * 0.75F);
 				break;
-			default: glColor3ub(0, 0, 0);
+			default: {
+				int c = web_team_rgb(team);
+				if(c >= 0)
+					glColor3ub(((c >> 16) & 255) * 0.75F, ((c >> 8) & 255) * 0.75F, (c & 255) * 0.75F);
+				else
+					glColor3ub(0, 0, 0);
+			}
 		}
 
 		glx_displaylist_draw(kv6->display_list + 1, GLX_DISPLAYLIST_POINTS);

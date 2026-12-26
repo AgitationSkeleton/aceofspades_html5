@@ -1,88 +1,33 @@
-name: Build BetterSpades
-
+# Builds the site and runs the tests that need no browser, on every push and pull request (in a
+# public copy of the repository only: a private one runs it by hand).
+name: Build
 on:
   push:
-    branches: [ main, master, standalone ]
+    branches: [main]
   pull_request:
-    branches: [ main, master, standalone ]
   workflow_dispatch:
-
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
-  build-wasm:
-    name: WebAssembly (Emscripten)
+  build:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Emscripten
-        uses: mymindstorm/setup-emsdk@v14
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
         with:
-          version: latest
-
-      - name: Configure CMake
-        run: |
-          mkdir -p build-wasm && cd build-wasm
-          emcmake cmake -DCMAKE_BUILD_TYPE=Release ..
-
-      - name: Build
-        run: |
-          cd build-wasm
-          cmake --build . --target client -j$(nproc)
-
-      - name: Upload WASM artifact
-        uses: actions/upload-artifact@v4
+          version: 7.0.3
+          actions-cache-folder: emsdk-cache
+      - name: Ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - uses: actions/setup-node@v4
         with:
-          name: BetterSpades-wasm
-          path: |
-            build-wasm/BetterSpades/client.html
-            build-wasm/BetterSpades/client.js
-            build-wasm/BetterSpades/client.wasm
-            build-wasm/BetterSpades/client.data
-
-      - name: Create index.html redirect
-        if: github.event_name == 'push'
+          node-version: 22
+      - name: The site (scripts/build.sh)
+        run: bash scripts/build.sh
+      - name: Tests
         run: |
-          cat > build-wasm/BetterSpades/index.html << 'EOF'
-          <!DOCTYPE html>
-          <html>
-          <head>
-            <meta http-equiv="refresh" content="0;url=client.html">
-            <title>BetterSpades</title>
-          </head>
-          <body>
-            <p>Redirecting to <a href="client.html">client.html</a>...</p>
-          </body>
-          </html>
-          EOF
-
-      - name: Upload Pages artifact
-        if: github.event_name == 'push'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: build-wasm/BetterSpades
-
-  deploy:
-    name: Deploy to GitHub Pages
-    if: github.event_name == 'push'
-    needs: build-wasm
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-
+          node --test tests/lobby-core.test.mjs tests/levels-export.test.mjs tests/mapgen.test.mjs
+          node tests/relay-security.mjs
+          node tests/relay-alias.mjs
+          node --test client/test/policy.test.js

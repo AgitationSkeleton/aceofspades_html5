@@ -35,6 +35,14 @@
 #include "weapon.h"
 #include "window.h"
 #include "particle.h"
+#include "web_api.h"
+
+// Zombie Infection: a zombie's models (pale skin, blood; arms held out), the same shapes
+#ifdef __EMSCRIPTEN__
+#define ZOMBIE_MODEL(m, id) (web_zombie(id) ? web_zombie_model((m), (id)) : (m))
+#else
+#define ZOMBIE_MODEL(m, id) (m)
+#endif
 
 struct GameState gamestate;
 
@@ -278,10 +286,50 @@ int player_intersection_choose(struct player_intersection* s, float* dist) {
 	return type;
 }
 
+// A remote player's position from the server (network.c). Between updates the game predicts every
+// player from their keys; what the prediction missed (a late update, a step or a wall seen a little
+// differently) is blended in over about a tenth of a second instead of the player jumping there,
+// which looked jittery. Big differences (a respawn, a teleport) are taken at once, and so are
+// differences in height, so that blending never sinks the feet into the ground.
+static float player_blend[PLAYERS_MAX][2];
+
+void player_server_position(int id, float x, float y, float z) {
+	if(id < 0 || id >= PLAYERS_MAX)
+		return;
+	struct Player* p = players + id;
+	float dx = x - p->pos.x, dy = y - p->pos.y, dz = z - p->pos.z;
+	if(dx * dx + dy * dy + dz * dz > 2.0F * 2.0F) {
+		p->pos.x = x;
+		p->pos.y = y;
+		p->pos.z = z;
+		player_blend[id][0] = player_blend[id][1] = 0.0F;
+		return;
+	}
+	if(fabsf(dy) > 0.1F)
+		p->pos.y = y;
+	player_blend[id][0] = dx;
+	player_blend[id][1] = dz;
+}
+
+static void player_blend_step(int id, float dt) {
+	struct Player* p = players + id;
+	if(id == local_player_id || !p->alive) {
+		player_blend[id][0] = player_blend[id][1] = 0.0F;
+		return;
+	}
+	float f = 1.0F - expf(-dt / 0.1F);
+	float bx = player_blend[id][0] * f, bz = player_blend[id][1] * f;
+	p->pos.x += bx;
+	p->pos.z += bz;
+	player_blend[id][0] -= bx;
+	player_blend[id][1] -= bz;
+}
+
 void player_update(float dt, int locked) {
 	for(int k = 0; k < PLAYERS_MAX; k++) {
 		if(players[k].connected) {
 			if(locked) {
+				player_blend_step(k, dt);
 				player_move(&players[k], dt, k);
 			} else {
 				if(k != local_player_id) {
@@ -335,7 +383,7 @@ void player_render_all() {
 						sound_create(SOUND_WORLD, &sound_hitground, hit.x + 0.5F, hit.y + 0.5F, hit.z + 0.5F);
 
 						if(k == local_player_id)
-							map_damage(hit.x, hit.y, hit.z, 50);
+							map_damage(hit.x, hit.y, hit.z, WEB_SPADE_DAMAGE(50));
 
 						if(k == local_player_id && map_damage_action(hit.x, hit.y, hit.z) && hit.y > 1) {
 							struct PacketBlockAction blk;
@@ -400,7 +448,13 @@ void player_render_all() {
 			   && distance2D(players[k].pos.x, players[k].pos.z, camera_x, camera_z)
 				   <= pow(settings.render_distance + 2.0F, 2.0F)) {
 				struct player_intersection intersects = {0};
+#ifdef __EMSCRIPTEN__
+				web_color_override = web_player_color(k);
+#endif
 				player_render(players + k, k);
+#ifdef __EMSCRIPTEN__
+				web_color_override = -1;
+#endif
 				player_collision(players + k, &ray, &intersects);
 				if(player_intersection_exists(&intersects)) {
 					float d;
@@ -414,7 +468,7 @@ void player_render_all() {
 			}
 
 			if(players[k].alive && players[k].held_item == TOOL_GUN && players[k].input.buttons.lmb) {
-				if(window_time() - players[k].gun_shoot_timer > weapon_delay(players[k].weapon)
+				if(window_time() - players[k].gun_shoot_timer > weapon_delay(players[k].weapon) / web_boost(k)
 				   && players[k].ammo > 0) {
 					players[k].ammo--;
 					sound_create_sticky(weapon_sound(players[k].weapon), players + k, k);
@@ -430,9 +484,15 @@ void player_render_all() {
 					tracer_add(players[k].weapon, players[k].physics.eye.x,
 							   players[k].physics.eye.y + player_height(&players[k]), players[k].physics.eye.z, o[0],
 							   o[1], o[2]);
+#ifdef __EMSCRIPTEN__
+					web_director_shot(k, players[k].physics.eye.x, players[k].physics.eye.y + player_height(&players[k]),
+									  players[k].physics.eye.z, o[0], o[1], o[2],
+									  hit.type != CAMERA_HITTYPE_NONE ? hit.distance : 60.0F);   // (the screensaver)
+#endif
 					particle_create_casing(&players[k]);
 					switch(hit.type) {
 						case CAMERA_HITTYPE_PLAYER: {
+							sound_pitch_next(web_voice_pitch(hit.player_id));   // (a zombie's voice is lower)
 							sound_create_sticky((hit.player_section == HITTYPE_HEAD) ? &sound_spade_whack :
 																					   &sound_hitplayer,
 												players + hit.player_id, hit.player_id);
@@ -609,7 +669,7 @@ void player_collision(const struct Player* p, Ray* ray, struct player_intersecti
 	matrix_pointAt(matrix_model, ox, oy, oz);
 	matrix_rotate(matrix_model, 90.0F, 0.0F, 1.0F, 0.0F);
 
-	if(p->input.keys.sprint && !p->input.keys.crouch)
+	if(p->input.keys.sprint && !p->input.keys.crouch && !(web_sprint_fire && p->held_item == TOOL_GUN))
 		matrix_rotate(matrix_model, 45.0F, 1.0F, 0.0F, 0.0F);
 
 	float* angles = player_tool_func(p);
@@ -634,7 +694,12 @@ void player_collision(const struct Player* p, Ray* ray, struct player_intersecti
 void player_render(struct Player* p, int id) {
 	kv6_calclight(p->pos.x, p->pos.y, p->pos.z);
 
+#ifdef __EMSCRIPTEN__
+	if(camera_mode == CAMERAMODE_SPECTATOR && p->team != TEAM_SPECTATOR && !cameracontroller_bodyview_mode
+	   && !web_screensaver) {   // (name tags: not in the screensaver)
+#else
 	if(camera_mode == CAMERAMODE_SPECTATOR && p->team != TEAM_SPECTATOR && !cameracontroller_bodyview_mode) {
+#endif
 		matrix_push(matrix_model);
 		matrix_translate(matrix_model, p->pos.x, p->physics.eye.y + player_height(p) + 1.25F, p->pos.z);
 		matrix_rotate(matrix_model, camera_rot_x / PI * 180.0F + 180.0F, 0.0F, 1.0F, 0.0F);
@@ -645,6 +710,11 @@ void player_render(struct Player* p, int id) {
 		switch(p->team) {
 			case TEAM_1: glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue); break;
 			case TEAM_2: glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue); break;
+			default: {
+				int c = web_team_rgb(p->team);
+				if(c >= 0)
+					glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
+			}
 		}
 
 		font_select(FONT_FIXEDSYS);
@@ -672,7 +742,7 @@ void player_render(struct Player* p, int id) {
 			if(p->physics.velocity.y < 0.05F && p->pos.y < 1.5F)
 				matrix_translate(matrix_model, 0.0F, (sin(window_time() * 1.5F) - 1.0F) * 0.1F, 0.0F);
 			matrix_upload();
-			kv6_render(&model_playerdead, p->team);
+			kv6_render(ZOMBIE_MODEL(&model_playerdead, id), p->team);
 			matrix_pop(matrix_model);
 		}
 
@@ -681,8 +751,9 @@ void player_render(struct Player* p, int id) {
 
 	float time = window_time() * 1000.0F;
 
-	struct kv6_t* torso = p->input.keys.crouch ? &model_playertorsoc : &model_playertorso;
-	struct kv6_t* leg = p->input.keys.crouch ? &model_playerlegc : &model_playerleg;
+	struct kv6_t* torso = ZOMBIE_MODEL(p->input.keys.crouch ? &model_playertorsoc : &model_playertorso, id);
+	struct kv6_t* leg = ZOMBIE_MODEL(p->input.keys.crouch ? &model_playerlegc : &model_playerleg, id);
+	int zombie = web_zombie(id);   // (its only weapon: its arms, the spade's blow and digging)
 	float height = player_height(p);
 	if(id != local_player_id)
 		height -= 0.25F;
@@ -714,7 +785,7 @@ void player_render(struct Player* p, int id) {
 		matrix_pointAt(matrix_model, ox, oy, oz);
 		matrix_rotate(matrix_model, 90.0F, 0.0F, 1.0F, 0.0F);
 		matrix_upload();
-		kv6_render(&model_playerhead, p->team);
+		kv6_render(ZOMBIE_MODEL(&model_playerhead, id), p->team);
 		matrix_pop(matrix_model);
 
 		matrix_push(matrix_model);
@@ -729,7 +800,8 @@ void player_render(struct Player* p, int id) {
 		   && ((gamestate.gamemode.ctf.team_1_intel
 				&& gamestate.gamemode.ctf.team_1_intel_location.held.player_id == id)
 			   || (gamestate.gamemode.ctf.team_2_intel
-				   && gamestate.gamemode.ctf.team_2_intel_location.held.player_id == id))) {
+				   && gamestate.gamemode.ctf.team_2_intel_location.held.player_id == id)
+			   || web_intel_held_by(id) >= 0)) {
 			matrix_push(matrix_model);
 			matrix_translate(matrix_model, p->physics.eye.x, p->physics.eye.y + height, p->physics.eye.z);
 			matrix_pointAt(matrix_model, -oz, 0.0F, ox);
@@ -748,6 +820,8 @@ void player_render(struct Player* p, int id) {
 				t = TEAM_1;
 			if(gamestate.gamemode.ctf.team_2_intel && gamestate.gamemode.ctf.team_2_intel_location.held.player_id == id)
 				t = TEAM_2;
+			if(web_intel_held_by(id) >= 0)
+				t = web_intel_held_by(id);
 			kv6_render(&model_intel, t);
 			matrix_pop(matrix_model);
 		}
@@ -794,20 +868,27 @@ void player_render(struct Player* p, int id) {
 		matrix_translate(matrix_model, f[0], f[1], 0.1F * player_swing_func(time / 1000.0F) * speed + f[2]);
 	}
 
-	if(p->input.keys.sprint && !p->input.keys.crouch)
+	if(p->input.keys.sprint && !p->input.keys.crouch && !(web_sprint_fire && p->held_item == TOOL_GUN))
 		matrix_rotate(matrix_model, 45.0F, 1.0F, 0.0F, 0.0F);
 
 	if(render_fpv && window_time() - p->item_showup < 0.5F)
 		matrix_rotate(matrix_model, 45.0F - (window_time() - p->item_showup) * 90.0F, 1.0F, 0.0F, 0.0F);
 
-	if(!(p->held_item == TOOL_SPADE && render_fpv && camera_mode == CAMERAMODE_FPS)) {
-		float* angles = player_tool_func(p);
+	if(!(p->held_item == TOOL_SPADE && render_fpv && camera_mode == CAMERAMODE_FPS) || zombie) {
+		float* angles = player_tool_func(p);   // (a zombie swings its arms as the spade swings)
 		matrix_rotate(matrix_model, angles[0], 1.0F, 0.0F, 0.0F);
 		matrix_rotate(matrix_model, angles[1], 0.0F, 1.0F, 0.0F);
 	}
-	if(render_body || settings.player_arms) {
+	if(zombie && render_fpv) {   // (in first person: both arms in sight, reaching out ahead)
+		matrix_push(matrix_model);
+		matrix_translate(matrix_model, 0.0F, 0.06F, 0.1F);
+		matrix_scale(matrix_model, 0.6F, 1.0F, 1.0F);
 		matrix_upload();
-		kv6_render(&model_playerarms, p->team);
+		kv6_render(ZOMBIE_MODEL(&model_playerarms, id), p->team);
+		matrix_pop(matrix_model);
+	} else if(render_body || settings.player_arms || zombie) {
+		matrix_upload();
+		kv6_render(ZOMBIE_MODEL(&model_playerarms, id), p->team);
 	}
 
 	matrix_translate(matrix_model, -3.5F * 0.1F + 0.01F, 0.0F, 10 * 0.1F);
@@ -820,7 +901,7 @@ void player_render(struct Player* p, int id) {
 	}
 
 	matrix_upload();
-	switch(p->held_item) {
+	switch(zombie ? -1 : p->held_item) {
 		case TOOL_SPADE: kv6_render(&model_spade, p->team); break;
 		case TOOL_BLOCK:
 			model_block.red = p->block.red / 255.0F;
@@ -1040,6 +1121,12 @@ int player_move(struct Player* p, float fsynctics, int id) {
 		return 0;
 	}
 
+#ifdef __EMSCRIPTEN__
+	if(web_flying(id)) {
+		web_fly_move(p, fsynctics, id);
+		return 0;
+	}
+#endif
 	int local = (id == local_player_id && camera_mode == CAMERAMODE_FPS);
 
 	player_coordsystem_adjust1(p);
@@ -1062,6 +1149,7 @@ int player_move(struct Player* p, float fsynctics, int id) {
 		f *= 0.5f;
 	else if(p->input.keys.sprint)
 		f *= 1.3f;
+	f *= web_boost(id);   // (Zombie Infection: the Last Man Standing runs half as fast again)
 
 	if((p->input.keys.up || p->input.keys.down) && (p->input.keys.left || p->input.keys.right))
 		f *= SQRT; // if strafe + forward/backwards then limit diagonal velocity
@@ -1109,6 +1197,7 @@ int player_move(struct Player* p, float fsynctics, int id) {
 		if(f2 > FALL_DAMAGE_VELOCITY) {
 			f2 -= FALL_DAMAGE_VELOCITY;
 			ret = f2 * f2 * FALL_DAMAGE_SCALAR;
+			sound_pitch_next(web_voice_pitch(id));
 			sound_create(local ? SOUND_LOCAL : SOUND_WORLD, &sound_hurt_fall, p->pos.x, 63.0F - p->pos.z, p->pos.y);
 		} else {
 			sound_create(local ? SOUND_LOCAL : SOUND_WORLD, p->physics.wade ? &sound_land_water : &sound_land, p->pos.x,

@@ -101,8 +101,16 @@ void sound_volume(float vol) {
 #endif
 }
 
+static float next_pitch = 1.0F;
+void sound_pitch_next(float pitch) {
+	next_pitch = pitch;
+}
+
 static void sound_createEx(enum sound_space option, struct Sound_wav* w, float x, float y, float z, float vx, float vy,
 						   float vz, int player) {
+	float pitch = next_pitch;
+	next_pitch = 1.0F;
+	(void)pitch;
 #ifdef USE_SOUND
 	if(!sound_enabled)
 		return;
@@ -116,7 +124,7 @@ static void sound_createEx(enum sound_space option, struct Sound_wav* w, float x
 	alGenSources(1, &s.openal_handle);
 
 	if(alGetError() == AL_NO_ERROR) {
-		alSourcef(s.openal_handle, AL_PITCH, 1.0F);
+		alSourcef(s.openal_handle, AL_PITCH, pitch);
 		alSourcef(s.openal_handle, AL_GAIN, 1.0F);
 		alSourcef(s.openal_handle, AL_REFERENCE_DISTANCE, s.local ? 0.0F : w->min * SOUND_SCALE);
 		alSourcef(s.openal_handle, AL_MAX_DISTANCE, s.local ? 2048.0F : w->max * SOUND_SCALE);

@@ -1,0 +1,965 @@
+// The menu page: server list, direct join, splitscreen lobby, settings, and the play area,
+// which holds one game page (play.html) per player and hands each its gamepad.
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+let screen = 's-main';
+const history_ = [];
+let settingsUi = null;
+let splitMode = false;   // choosing a server for the splitscreen lobby
+let servers = [];
+
+// ---- screens ----
+function go(id, push = true) {
+  if (push && screen !== id) history_.push(screen);
+  screen = id;
+  for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+  if (id === 's-settings') openSettings(); else { settingsUi?.destroy(); settingsUi = null; }
+  if (id === 's-servers') { $('servers-title').textContent = splitMode ? 'Splitscreen: choose a server' : 'Servers'; loadServers(); }
+  if (id === 's-main') { splitMode = false; $('name').value = AOS.loadProfile(1).name; }
+  if (id === 's-split') paintSlots();
+  if (id === 's-lan') { $('lan-title').textContent = splitMode ? 'Splitscreen: LAN game' : 'LAN game'; startLanList(); } else stopLanList();
+  if (id === 's-host') { paintHost(); fillSavedMaps(); }
+  if (id === 's-levels') paintLevels();
+  if (id !== 's-pair') stopPairing();
+  if (typeof LOBBY_UI !== 'undefined') LOBBY_UI.screenChanged(id);
+  setTimeout(() => { const items = AOS.navItems($(id)); AOS.autoFocus(items[0], items); }, 0);
+}
+function back() { go(history_.pop() || 's-main', false); }
+for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => go(b.dataset.go);
+for (const b of document.querySelectorAll('[data-back]')) b.onclick = back;
+
+$('name').value = AOS.loadProfile(1).name;
+$('name').oninput = () => { const p = AOS.loadProfile(1); p.name = AOS.cleanName($('name').value); AOS.saveProfile(1, p); };
+
+// ---- settings ----
+function openSettings() {
+  settingsUi?.destroy();
+  settingsUi = buildSettings($('settings-root'), Number($('settings-slot').value), {});
+}
+$('settings-slot').onchange = openSettings;
+// (the relay address is the deployment's: config.js or ?relay=, never a player setting)
+localStorage.removeItem('aos.relay');
+
+// ---- menu music: loops while the menu shows; browsers allow sound only after a tap or key ----
+const music = new Audio('music/menu.mp3');
+music.loop = true;
+music.preload = 'none';
+const musicVol = () => Math.max(0, Math.min(100, Number(localStorage.getItem('aos.musicVolume') ?? 50))) / 100;
+$('music-vol').value = String(Math.round(musicVol() * 100));
+function updateMusic() {
+  music.volume = musicVol();
+  const want = musicVol() > 0 && !$('menu-screens').hidden && !document.hidden;
+  if (want && music.paused) music.play().catch(() => {});   // (blocked until the first tap or key)
+  else if (!want && !music.paused) music.pause();
+}
+$('music-vol').oninput = () => { localStorage.setItem('aos.musicVolume', $('music-vol').value); updateMusic(); };
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, updateMusic, true);
+document.addEventListener('visibilitychange', updateMusic);
+new MutationObserver(updateMusic).observe($('menu-screens'), { attributes: true, attributeFilter: ['hidden'] });
+window.aosMusic = () => ({ paused: music.paused, volume: music.volume, src: music.src });   // (tests)
+
+// ---- server list ----
+async function loadServers() {
+  const box = $('server-list');
+  box.innerHTML = '<p class="hint">Loading...</p>';
+  try {
+    const r = await fetch(AOS.serversUrl(), { cache: 'no-store' });
+    servers = (await r.json()).servers || [];
+    paintServers();
+  } catch (e) {
+    box.innerHTML = '';
+    box.append(el('p', 'hint', 'Could not load the server list.'));
+  }
+}
+function paintServers() {
+  const box = $('server-list');
+  const q = $('filter').value.trim().toLowerCase();
+  box.innerHTML = '';
+  const list = servers.filter((s) => !q || `${s.name} ${s.map} ${s.mode} ${s.country}`.toLowerCase().includes(q));
+  if (!list.length) { box.append(el('p', 'hint', servers.length ? 'No match.' : 'No servers listed.')); return; }
+  const head = el('div', 'srv head');
+  for (const t of ['Players', 'Name', 'Map', 'Mode', 'Ping']) head.append(el('span', '', t));
+  box.append(head);
+  for (const s of list) {
+    const b = el('button', 'srv nav' + (s.pinned ? ' pinned' : ''));
+    b.append(
+      el('span', 'players', s.players == null ? '?' : `${s.players}/${s.max}`),
+      el('span', 'name', s.name),
+      el('span', 'map', s.map || ''),
+      el('span', 'mode', s.mode || ''),
+      el('span', 'ping', s.ping == null ? '—' : String(s.ping)),
+    );
+    b.title = s.aos || s.addr;
+    b.onclick = () => join(s.addr);
+    box.append(b);
+  }
+}
+$('filter').oninput = paintServers;
+$('refresh').onclick = loadServers;
+
+// ---- direct join ----
+$('direct-join').onclick = () => {
+  const a = AOS.parseAddress($('address').value);
+  if (!a) { $('direct-error').textContent = 'Invalid address.'; return; }
+  $('direct-error').textContent = '';
+  localStorage.setItem('aos.lastAddress', $('address').value.trim());
+  join(a.text);
+};
+$('address').value = localStorage.getItem('aos.lastAddress') || '';
+$('address').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('direct-join').click(); });
+$('split-servers').onclick = () => { if (!splitPlayers().length) return; splitMode = true; go('s-servers'); };
+$('split-direct').onclick = () => { if (!splitPlayers().length) return; splitMode = true; go('s-direct'); };
+$('split-lan').onclick = () => { if (!splitPlayers().length) return; splitMode = true; go('s-lan'); };
+
+// ---- a deployment for one server (config.js: only, from the relay's --only-pins) ----
+// "Connect to <name>" stands in for the server list and join by address, and the relay
+// address is not a setting.
+const only = AOS.CFG.only && AOS.parseAddress(AOS.CFG.only.addr) ? AOS.CFG.only : null;
+if (only) {
+  for (const b of document.querySelectorAll('[data-free]')) b.remove();
+  for (const id of ['connect', 'split-connect']) { $(id).textContent = 'Join ' + only.name; $(id).hidden = false; }
+  $('connect').onclick = () => { splitMode = false; join(AOS.parseAddress(only.addr).text); };
+  $('split-connect').onclick = () => { if (!splitPlayers().length) return; splitMode = true; join(AOS.parseAddress(only.addr).text); };
+}
+
+// ---- splitscreen lobby ----
+// slots[i] = null | { device: 'kb' } | { device: 'pad', index }
+const slots = [null, null, null, null];
+const splitPlayers = () => slots.map((s, i) => s && { ...s, slot: i + 1 }).filter(Boolean);
+function paintSlots() {
+  const box = $('slots');
+  box.innerHTML = '';
+  slots.forEach((s, i) => {
+    const d = el('div', 'slot' + (s ? ' on' : ''));
+    d.append(el('b', '', `Player ${i + 1}`));
+    if (s) {
+      d.append(el('span', 'dev', s.device === 'kb' ? 'Keyboard and mouse' : s.device === 'touch' ? 'Touch' : `Gamepad ${s.index + 1}`));
+      d.append(el('span', 'pname', AOS.loadProfile(i + 1).name));
+      const out = el('button', 'nav small', 'Remove');
+      out.onclick = () => { slots[i] = null; paintSlots(); };
+      d.append(out);
+    } else {
+      d.append(el('span', 'dev', 'Empty'));
+      d.dataset.slot = i;
+    }
+    box.append(d);
+  });
+  for (const id of ['split-servers', 'split-direct', 'split-connect', 'split-lan']) if ($(id)) $(id).disabled = !splitPlayers().length;
+}
+function joinSlot(dev) {
+  if (slots.some((s) => s && s.device === dev.device && s.index === dev.index)) return;
+  const i = slots.indexOf(null);
+  if (i < 0) return;
+  slots[i] = dev;
+  paintSlots();
+}
+function leaveSlot(dev) {
+  const i = slots.findIndex((s) => s && s.device === dev.device && s.index === dev.index);
+  if (i >= 0) { slots[i] = null; paintSlots(); }
+}
+$('split2').value = localStorage.getItem('aos.split2') || 'tb';
+$('split2').onchange = () => localStorage.setItem('aos.split2', $('split2').value);
+$('facing').value = localStorage.getItem('aos.facing') || 'same';
+$('facing').onchange = () => localStorage.setItem('aos.facing', $('facing').value);
+$('splitsound').value = localStorage.getItem('aos.splitsound') || 'one';
+$('splitsound').onchange = () => localStorage.setItem('aos.splitsound', $('splitsound').value);
+
+// ---- playing ----
+let frames = [];   // { slot, device, index, iframe }
+
+function join(addrText) {
+  if (splitMode) startPlay(addrText, splitPlayers());
+  else startPlay(addrText, [{ slot: 1, device: 'any' }]);
+}
+const localPlayers = () => (splitMode ? splitPlayers() : [{ slot: 1, device: 'any' }]);
+
+// ---- LAN games (web/lan.js) ----
+// lanSession: null | { kind: 'host', host: LAN.Host } | { kind: 'join', join: LAN.Join, code }
+let lanSession = null;
+let lanTimer = 0;
+// each game page asks for its player link here (play.js, Module.lanLink)
+window.AOS_LAN_LINK = (slot) => {
+  if (lanSession?.kind === 'host') return lanSession.host.localLink();
+  if (lanSession?.kind === 'join') return lanSession.join.link(slot);
+  return null;
+};
+async function refreshLanList() {
+  const box = $('lan-list');
+  let rooms;
+  try { rooms = await LAN.nearby(); } catch (e) { box.innerHTML = ''; box.append(el('p', 'hint', 'Offline: use Pair with host.')); return; }
+  if (screen !== 's-lan') return;
+  const focused = document.activeElement?.dataset?.code;
+  box.innerHTML = '';
+  if (!rooms.length) { box.append(el('p', 'hint', 'No games found.')); return; }
+  for (const r of rooms) {
+    const b = el('button', 'srv nav');
+    b.dataset.code = r.code;
+    b.append(el('span', 'players', `${r.players}/${r.max}`), el('span', 'name', r.name), el('span', 'map', r.map), el('span', 'mode', r.mode), el('span', 'ping', r.code));
+    b.onclick = () => lanJoin(r.code);
+    box.append(b);
+    if (r.code === focused) b.focus();
+  }
+}
+function startLanList() { stopLanList(); refreshLanList(); lanTimer = setInterval(refreshLanList, 3000); }
+function stopLanList() { clearInterval(lanTimer); lanTimer = 0; }
+
+async function lanJoin(code) {
+  code = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z]{4}$/.test(code)) { $('lan-error').textContent = 'Enter a four-letter code.'; return; }
+  if (lanSession?.kind === 'host' && lanSession.host.code === code) { lanPlayHost(); return; }
+  $('lan-error').textContent = 'Joining...';
+  const players = localPlayers();
+  const j = new LAN.Join(code);
+  try {
+    await j.start(players.map((p) => p.slot));
+  } catch (e) {
+    j.stop();
+    $('lan-error').textContent = e.message;
+    return;
+  }
+  $('lan-error').textContent = '';
+  if (lanSession?.kind === 'join') lanSession.join.stop();
+  if (lanSession?.kind !== 'host') lanSession = { kind: 'join', join: j, code };
+  startPlay('lan:32887', players, code);
+}
+$('lan-join').onclick = () => lanJoin($('lan-code').value);
+$('lan-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') lanJoin($('lan-code').value); });
+
+// The host screen serves two kinds of game: a LAN game others can join, and a Skirmish, an offline
+// game against bots (no room on the relay, it starts at once and ends when you leave).
+let hostKind = 'lan';
+function openHost(kind) {
+  if (lanSession?.kind === 'host' && lanSession.host.opts.kind !== kind) { lanSession.host.stop(); lanSession = null; }
+  hostKind = kind;
+  // (rows that depend on the mode and the map: a room's settings may have just been put in)
+  hostModeRows();
+  randomRows();
+  go('s-host');
+}
+$('lan-host').onclick = () => openHost('lan');
+$('bt-host').onclick = () => openHost('lan');
+$('skirmish-btn').onclick = () => openHost('skirmish');
+
+function paintHost() {
+  const online = hostKind === 'online';
+  const h = lanSession?.kind === 'host' && !online ? lanSession.host : null;
+  const sk = hostKind === 'skirmish';
+  const editing = online && typeof LOBBY_UI !== 'undefined' && LOBBY_UI.inRoom();
+  $('host-title').textContent = sk ? 'Skirmish' : online ? (editing ? 'Room settings' : 'Host a game') : 'Host a LAN game';
+  $('host-start').textContent = sk ? 'Start' : online ? (editing ? 'Save' : 'Create room') : 'Start hosting';
+  $('host-name-row').hidden = sk;
+  $('host-access-row').hidden = $('host-max-row').hidden = !online;
+  $('host-pass').hidden = $('host-access').value !== 'password';
+  $('host-hint').textContent = sk ? 'An offline game against bots.' : online ? 'Players gather in the room; the game runs in your browser when you start it.'
+    : 'Keep this tab open while hosting. Up to 32 players.';
+  const running = !!h?.ready;
+  for (const e of $('s-host').querySelectorAll('.host-options .nav')) e.disabled = !!h;
+  hostModeRows();
+  $('host-start').hidden = !!h;
+  $('host-play').hidden = $('host-stop').hidden = $('host-pair').hidden = !running;
+  if (!$('host-name').value) $('host-name').value = `${AOS.loadProfile(1).name}'s game`;
+  const st = $('host-status');
+  if (!h) st.textContent = '';
+  else if (h.error) st.textContent = h.error;
+  else if (!running) st.textContent = 'Starting...';
+  else {
+    st.innerHTML = '';
+    st.append(
+      el('div', 'big-code', h.code ? `Code: ${h.code}` : 'Offline'),
+      el('div', '', `${h.players - (h.bots || 0)} player${h.players - (h.bots || 0) === 1 ? '' : 's'}${h.bots ? `, ${h.bots} bot${h.bots === 1 ? '' : 's'}` : ''}`),
+    );
+    if (h.roomError) st.append(el('div', 'warn', h.roomError));
+  }
+}
+// ---- host options: which rows each mode uses; weapon rules as a preset or ticked one by one ----
+function hostModeRows() {
+  const m = $('host-mode').value;
+  $('host-caps-row').hidden = !(m === 'ctf' || m === 'babel');
+  $('host-frags-row').hidden = !(m === 'tdm' || m === 'dm');
+  $('host-time-row').hidden = m === 'creative';
+  $('host-teams-row').hidden = m === 'dm';
+  $('host-ff-row').hidden = m === 'dm' || m === 'creative' || m === 'zombie';   // (zombies infect, survivors stand together)
+  $('host-lmsbonus-row').hidden = $('host-lmsreveal-row').hidden = m !== 'zombie';
+  $('host-time-label').textContent = m === 'zombie' ? 'Round time (min)' : 'Time limit (min)';
+  $('host-fall-row').hidden = m === 'creative';   // (nobody gets hurt in Creative)
+  $('host-sprintfire-row').hidden = m === 'creative';
+  // 3 and 4 teams: Capture the flag and Team deathmatch
+  $('host-teamcount-row').hidden = !(m === 'ctf' || m === 'tdm');
+  const n = $('host-teamcount-row').hidden ? 2 : Number($('host-teams').value);
+  $('host-t3').hidden = n < 3;
+  $('host-t4').hidden = n < 4;
+}
+const offBoxes = () => [...$('s-host').querySelectorAll('[data-off]')];
+function hostOff() { return offBoxes().reduce((m, b) => m | (b.checked ? 0 : Number(b.dataset.off)), 0); }
+function showOff(off) {
+  for (const b of offBoxes()) b.checked = !(off & Number(b.dataset.off));
+  const opt = [...$('host-wpreset').options].find((o) => o.value === String(off));
+  $('host-wpreset').value = opt ? opt.value : 'custom';
+}
+$('host-wpreset').onchange = () => { if ($('host-wpreset').value !== 'custom') showOff(Number($('host-wpreset').value)); };
+for (const b of offBoxes()) b.onchange = () => showOff(hostOff());
+// Zombie Infection's second team is the Zombies, in gray, unless renamed or recoloured
+function zombieTeamDefaults() {
+  const z = $('host-mode').value === 'zombie', n = $('host-t2name'), c = $('host-t2color');
+  if (z && n.value === 'Green' && c.value === '#00ff00') { n.value = 'Zombies'; c.value = '#808080'; }
+  else if (!z && n.value === 'Zombies' && c.value === '#808080') { n.value = 'Green'; c.value = '#00ff00'; }
+}
+$('host-mode').onchange = () => { zombieTeamDefaults(); hostModeRows(); };
+$('host-teams').onchange = hostModeRows;
+$('host-access').onchange = () => { $('host-pass').hidden = $('host-access').value !== 'password'; };
+for (const c of $('s-host').querySelectorAll('canvas[data-kv6]')) KV6ICON.draw(c, c.dataset.kv6);
+// the last game's options
+const HOST_KEYS = ['host-type', 'host-theme', 'host-size', 'host-teams', 'host-t3name', 'host-t3color', 'host-t4name', 'host-t4color', 'host-access', 'host-max', 'host-readyup', 'host-mode', 'host-map', 'host-caps', 'host-frags', 'host-time', 'host-t1name', 'host-t1color', 'host-t2name', 'host-t2color', 'host-bots', 'host-skill'];
+try {
+  const saved = JSON.parse(localStorage.getItem('aos.host') || '{}');
+  for (const id of HOST_KEYS) {
+    if (saved[id] == null || id === 'host-map') continue;
+    const def = $(id).value;
+    $(id).value = saved[id];
+    if ($(id).tagName === 'SELECT' && $(id).selectedIndex < 0) $(id).value = def;   // (a choice this version no longer has)
+  }
+  if (saved.off != null) showOff(saved.off);
+  $('host-ff').checked = !!saved.ff;
+  $('host-fall').checked = saved.fall !== false;
+  $('host-sprintfire').checked = !!saved.sprintFire;
+  $('host-blockphys').checked = saved.blockPhysics !== false;
+  $('host-lmsbonus').checked = saved.lmsBonus !== false;
+  $('host-lmsreveal').checked = saved.lmsReveal !== false;
+} catch (e) { /* none */ }
+hostModeRows();
+randomRows();
+function saveHost() {
+  const o = { off: hostOff(), ff: $('host-ff').checked, fall: $('host-fall').checked, sprintFire: $('host-sprintfire').checked, blockPhysics: $('host-blockphys').checked,
+    lmsBonus: $('host-lmsbonus').checked, lmsReveal: $('host-lmsreveal').checked };
+  for (const id of HOST_KEYS) o[id] = $(id).value;
+  localStorage.setItem('aos.host', JSON.stringify(o));
+}
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) || 0);
+
+// ---- the map list: Random, bundled maps, saved levels, and Import (adds the file to saved levels) ----
+let lastMap = 'random', pendingMap = null;
+async function fillSavedMaps(select) {
+  const group = $('host-saved');
+  let list = [];
+  try { list = await LEVELS.list(); } catch (e) { /* no storage */ }
+  const want = select || pendingMap || $('host-map').value;
+  pendingMap = null;
+  group.innerHTML = '';
+  for (const l of list) group.append(new Option(l.name, 'saved:' + l.name));
+  group.hidden = !list.length;
+  $('host-map').value = [...$('host-map').options].some((o) => o.value === want) ? want : 'random';
+  lastMap = $('host-map').value;
+  randomRows();
+}
+// the random map's rows: type, theme (for themed types) and size with a hint
+function randomRows() {
+  const random = $('host-map').value === 'random', type = $('host-type').value, t = MAPMETA.byId[type];
+  $('host-type-row').hidden = $('host-size-row').hidden = !random;
+  $('host-theme-row').hidden = !random || (type !== 'any' && !t?.themed);
+  $('host-size-hint').textContent = t ? t.hints[$('host-size').value] || '' : '';
+}
+$('host-type').onchange = randomRows;
+$('host-size').onchange = randomRows;
+// a .vxl file into saved levels (name from the file, made unique); returns the saved name. A
+// .toml map file picked with it (SpadesX, or this game's export) brings its lava, snow and fog.
+async function importLevel(files, msg) {
+  const list = [...(files || [])], file = list.find((f) => /\.vxl$/i.test(f.name)) || list.find((f) => !/\.toml$/i.test(f.name));
+  if (!file) { msg(list.length ? 'Pick the .vxl file (and its .toml, if it has one).' : ''); return null; }
+  if (file.size > 32 * 1024 * 1024) { msg('That file is too large.'); return null; }
+  const vxl = await file.arrayBuffer();
+  if (!LEVELS.valid(vxl)) { msg(`${file.name} is not a classic .vxl map.`); return null; }
+  const tomlFile = list.find((f) => /\.toml$/i.test(f.name) && f.size < 65536);
+  const meta = tomlFile ? LEVELS.readToml(await tomlFile.text()) : null;
+  const name = await LEVELS.freeName(file.name.replace(/\.vxl$/i, ''));
+  await LEVELS.put(name, vxl, meta);
+  msg(`Imported "${name}"${LEVELS.custom(meta) ? ` (with ${LEVELS.describe(meta)})` : ''}.`);
+  return name;
+}
+$('host-map').onchange = () => {
+  if ($('host-map').value === 'import') { $('host-map').value = lastMap; $('host-file').value = ''; $('host-file').click(); }
+  else lastMap = $('host-map').value;
+  randomRows();
+};
+$('host-file').onchange = async () => {
+  try {
+    const name = await importLevel($('host-file').files, (t) => { $('host-status').textContent = t; });
+    if (name) await fillSavedMaps('saved:' + name);
+  } catch (e) { $('host-status').textContent = 'Could not import: ' + e.message; }
+};
+// The form's choices as settings: what LAN.Host takes, and what an online room carries
+// (server/lobby-core.mjs cleanSettings has the same fields).
+const cleanTeam = (v, d) => String(v || '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 10) || d;
+function formSettings() {
+  const v = $('host-map').value;
+  // (Surprise me and a random theme are picked here from the seed, so a room shows the real type)
+  const seed = (Math.random() * 2 ** 32) >>> 0;
+  const map = v === 'random' ? { kind: 'random', seed, size: $('host-size').value, ...MAPMETA.resolve(seed, $('host-type').value, $('host-theme').value) }
+    : v.startsWith('saved:') ? { kind: 'saved', name: v.slice(6) } : { kind: 'bundled', name: v };
+  return {
+    name: $('host-name').value.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 40) || 'LAN game',
+    mode: $('host-mode').value,
+    teamCount: Number($('host-teams').value) || 2,
+    teams: [
+      { name: cleanTeam($('host-t1name').value, 'Blue'), color: hexRgb($('host-t1color').value) },
+      { name: cleanTeam($('host-t2name').value, $('host-mode').value === 'zombie' ? 'Zombies' : 'Green'), color: hexRgb($('host-t2color').value) },
+      { name: cleanTeam($('host-t3name').value, 'Red'), color: hexRgb($('host-t3color').value) },
+      { name: cleanTeam($('host-t4name').value, 'Yellow'), color: hexRgb($('host-t4color').value) },
+    ],
+    map,
+    capLimit: Number($('host-caps').value) || 10,
+    fragLimit: Math.max(0, Math.min(255, Number($('host-frags').value) | 0)),
+    timeLimit: Math.max(0, Math.min(120, Number($('host-time').value) | 0)),
+    bots: Number($('host-bots').value) | 0,
+    skill: Number($('host-skill').value) | 0,
+    off: hostOff(),
+    friendlyFire: $('host-ff').checked,
+    fallDamage: $('host-fall').checked,
+    sprintFire: $('host-sprintfire').checked,
+    blockPhysics: $('host-blockphys').checked,
+    lmsBonus: $('host-lmsbonus').checked,
+    lmsReveal: $('host-lmsreveal').checked,
+    maxPlayers: Number($('host-max').value) || 16,
+    readyUp: $('host-readyup').value === '1',
+  };
+}
+// the map a game runs: generated from a seed, bundled with the page, or a saved level (host's only)
+async function loadMap(m) {
+  if (m.kind === 'random') return { name: 'Random', random: m.seed >>> 0, size: m.size || 'huge', ...MAPMETA.resolve(m.seed >>> 0, m.type, m.theme) };
+  if (m.kind === 'saved') {
+    const l = await LEVELS.get(m.name);
+    if (!l) throw new Error('that saved level is gone');
+    // (its lava, snow and fog, if it has them: a map file for the server, and the weather)
+    return { name: l.name, vxl: l.vxl.slice(0), toml: l.meta ? LEVELS.mapToml(l.name, l.meta) : null, env: l.meta ? { snow: !!l.meta.snow, lava: !!l.meta.lava } : null };
+  }
+  return LAN.bundledMap(m.name);
+}
+// a game in this browser (Worker); kind: lan | skirmish | online
+async function runHost(kind, st) {
+  const map = await loadMap(st.map);
+  const host = new LAN.Host({
+    kind,
+    private: kind === 'skirmish',
+    name: kind === 'skirmish' ? 'Skirmish' : st.name,
+    mode: st.mode, capLimit: st.capLimit, fragLimit: st.fragLimit, timeLimit: st.timeLimit,
+    team1: st.teams[0], team2: st.teams[1], team3: st.teams[2], team4: st.teams[3],
+    teamCount: st.mode === 'dm' || st.mode === 'creative' || st.mode === 'babel' || st.mode === 'zombie' ? 2 : st.teamCount,
+    bots: st.bots, skill: st.skill, off: st.off, friendlyFire: st.friendlyFire, fallDamage: st.fallDamage !== false, sprintFire: !!st.sprintFire, blockPhysics: st.blockPhysics !== false,
+    lmsBonus: st.lmsBonus !== false, lmsReveal: st.lmsReveal !== false,
+    map,
+    motd: [`Welcome to ${st.name}`],
+  });
+  if (lanSession?.kind === 'host') lanSession.host.stop();
+  lanSession = { kind: 'host', host };
+  host.onchange = () => { if (screen === 's-host') paintHost(); };
+  if (screen === 's-host') paintHost();
+  try { await host.start(); } catch (e) { /* host.error says why */ }
+  return host;
+}
+$('host-start').onclick = async () => {
+  if (hostKind === 'online') { LOBBY_UI.fromForm(); return; }
+  const st = formSettings();
+  saveHost();
+  let host;
+  try { host = await runHost(hostKind, st); } catch (e) { $('host-status').textContent = 'Could not load the map: ' + e.message; return; }
+  paintHost();
+  if (host.ready && hostKind === 'skirmish') lanPlayHost();
+  else if (host.ready) setTimeout(() => $('host-play').focus(), 0);
+};
+
+// ---- Saved levels: a grid of thumbnails; play (Skirmish or LAN host), export, delete ----
+async function paintLevels() {
+  const grid = $('level-grid');
+  let list;
+  try { list = await LEVELS.list(); } catch (e) { grid.innerHTML = ''; $('levels-msg').textContent = 'This browser has no storage for levels.'; return; }
+  grid.innerHTML = '';
+  if (!list.length) grid.append(el('p', 'hint', 'No saved levels yet. Save one from the pause menu during a game, or import a .vxl file.'));
+  for (const l of list) grid.append(levelCard(l));
+}
+function levelCard(l) {
+  const card = el('div', 'level-card');
+  const img = document.createElement('img');
+  img.src = l.thumb; img.alt = ''; img.className = 'level-thumb';
+  const when = new Date(l.saved);
+  const info = el('div', 'level-info');
+  info.append(el('div', 'level-name', l.name), el('div', 'level-date', `${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`));
+  const btns = el('div', 'level-buttons');
+  const button = (label, fn, cls = 'nav small') => { const b = el('button', cls, label); b.onclick = fn; return b; };
+  const normal = () => {
+    btns.innerHTML = '';
+    btns.append(
+      button('Play', () => {
+        btns.innerHTML = '';
+        btns.append(button('Skirmish', () => playLevel(l.name, 'skirmish')), button('Host', () => playLevel(l.name, 'lan')), button('Cancel', () => { normal(); btns.firstChild.focus(); }));
+        btns.firstChild.focus();
+      }),
+      button('Export', async () => {
+        const e = await LEVELS.get(l.name);
+        if (!e) return;
+        if (!LEVELS.custom(e.meta)) { LEVELS.download(e.name, e.vxl, e.meta); return; }
+        // lava or snow: vanilla Ace of Spades cannot have them, so ask how
+        const go = (how) => { LEVELS.download(e.name, e.vxl, e.meta, how); normal(); btns.firstChild.focus(); };
+        btns.innerHTML = '';
+        btns.append(el('span', 'level-ask', `Has ${LEVELS.describe(e.meta)}:`),
+          button('Vanilla', () => go('vanilla')), button('Keep look', () => go('look')), button('SpadesX', () => go('spadesx')),
+          button('Cancel', () => { normal(); btns.firstChild.focus(); }));
+        btns.children[1].title = 'For vanilla Ace of Spades: lava becomes plain water, no snow';
+        btns.children[2].title = 'The blocks as they are: the lava stays orange (harmless in vanilla)';
+        btns.children[3].title = 'A .vxl and a .toml map file with the lava damage, fog and snow';
+        btns.children[1].focus();
+      }),
+      button('Delete', () => {
+        btns.innerHTML = '';
+        btns.append(el('span', 'level-ask', 'Delete?'), button('Delete', async () => { await LEVELS.remove(l.name); $('levels-msg').textContent = `Deleted "${l.name}".`; paintLevels(); }, 'nav small danger'), button('Cancel', () => { normal(); btns.firstChild.focus(); }));
+        btns.querySelector('.danger').focus();
+      }, 'nav small danger'),
+    );
+  };
+  normal();
+  card.append(img, info, btns);
+  return card;
+}
+function playLevel(name, kind) {
+  pendingMap = 'saved:' + name;
+  openHost(kind);
+}
+$('levels-import').onclick = () => { $('levels-file').value = ''; $('levels-file').click(); };
+$('levels-file').onchange = async () => {
+  const msg = (t) => { $('levels-msg').textContent = t; };
+  try { await importLevel($('levels-file').files, msg); } catch (e) { msg('Could not import: ' + e.message); }
+  paintLevels();
+};
+
+// ---- screensaver: bots on a random map and mode, watched by the camera; any input ends it ----
+let saverTimer = 0;
+async function startScreensaver() {
+  clearTimeout(saverTimer);
+  if (lanSession?.kind === 'host') { lanSession.host.stop(); lanSession = null; }
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const type = pick(MAPMETA.types.filter((t) => t.fast));   // a map type quick to make, any theme
+  const host = new LAN.Host({
+    kind: 'screensaver', private: true, name: 'Screensaver',
+    mode: pick(['ctf', 'tdm', 'dm']), capLimit: 5, fragLimit: 30, timeLimit: 0,
+    team1: { name: 'Blue', color: [0, 0, 255] }, team2: { name: 'Green', color: [0, 255, 0] },
+    bots: AOS.lowEnd ? 6 : 10, skill: pick([30, 45, 60, 75]), off: 0, friendlyFire: false,
+    map: { name: 'Random', random: (Math.random() * 2 ** 32) >>> 0, size: pick(['medium', 'large', 'huge']), type: type.id, theme: type.themed ? pick(MAPMETA.themeIds) : 'normal' }, motd: [],
+  });
+  lanSession = { kind: 'host', host };
+  try { await host.start(); } catch (e) { lanSession = null; return; }
+  playFlags = { screensaver: '1', mute: '1' };
+  startPlay('lan:32887', [{ slot: 1, device: 'any' }], 'host');
+  playFlags = null;
+  // a new map and mode now and then
+  saverTimer = setTimeout(() => { if (lanSession?.host === host) { stopPlay(); startScreensaver(); } }, 4 * 60 * 1000);
+}
+$('screensaver-btn').onclick = startScreensaver;
+function lanPlayHost() {
+  if (lanSession?.kind !== 'host' || !lanSession.host.ready) return;
+  startPlay('lan:32887', localPlayers(), 'host');
+}
+$('host-play').onclick = lanPlayHost;
+$('host-pair').onclick = () => startPairing('host');
+$('lan-pair').onclick = () => startPairing('join');
+
+// ---- pairing by hand: no relay, just the two devices (LAN.Host / LAN.Join pairManual) ----
+let pairing = null;   // { mode: 'host' | 'join', join?, stopCam? }
+function pairStatus(t) { $('pair-status').textContent = t; }
+async function startPairing(mode) {
+  stopPairing();
+  pairing = { mode };
+  go('s-pair');
+  $('pair-title').textContent = mode === 'host' ? 'Add a player' : 'Pair with host';
+  $('pair-again').hidden = true;
+  $('pair-paste').value = '';
+  pairStatus('');
+  if (mode === 'host') {
+    $('pair-show').hidden = true;
+    $('pair-read').hidden = false;
+    $('pair-read-label').textContent = 'Scan the code on the joining device.';
+    // straight to the camera: while it is on, the browser also puts this device's real local
+    // address in the reply (not only a .local name), which connects on more networks
+    $('pair-camera').click();
+  } else {
+    $('pair-show').hidden = false;
+    $('pair-read').hidden = false;
+    $('pair-show-label').textContent = '1. Show this to the host.';
+    $('pair-read-label').textContent = '2. Scan the host\'s reply.';
+    const j = new LAN.Join('');
+    pairing.join = j;
+    try {
+      showCode(await j.pairManual(localPlayers().map((p) => p.slot)));
+    } catch (e) { pairStatus(e.message); }
+  }
+}
+function showCode(code) {
+  pairing.code = code;
+  PAIR.drawQR($('pair-qr'), code);
+}
+function stopPairing() {
+  if (!pairing) return;
+  pairing.stopCam?.();
+  $('pair-video').classList.remove('on');
+  // an unfinished join is dropped; a finished one belongs to lanSession now
+  if (pairing.join && lanSession?.join !== pairing.join) pairing.join.stop();
+  pairing = null;
+}
+async function gotPairCode(text) {
+  const p = pairing;
+  if (!p || p.busy) return;
+  text = String(text || '').trim();
+  if (text.length < 60) return;
+  p.busy = true;
+  try {
+    if (p.mode === 'host') {
+      if (lanSession?.kind !== 'host') throw new Error('Not hosting');
+      const reply = await lanSession.host.pairManual(text);
+      p.stopCam?.(); p.stopCam = null;
+      $('pair-video').classList.remove('on');
+      $('pair-read').hidden = true;
+      $('pair-show').hidden = false;
+      $('pair-show-label').textContent = 'Now scan this on the joining device.';
+      showCode(reply);
+      $('pair-again').hidden = false;
+      pairStatus('The player joins once their device reads this.');
+    } else {
+      await p.join.acceptReply(text);
+      p.stopCam?.(); p.stopCam = null;
+      $('pair-video').classList.remove('on');
+      pairStatus('Connecting...');
+      await p.join.opened();
+      if (lanSession?.kind === 'join') lanSession.join.stop();
+      lanSession = { kind: 'join', join: p.join, code: 'LAN' };
+      startPlay('lan:32887', localPlayers(), 'paired');
+    }
+  } catch (e) {
+    pairStatus(/version|short|incomplete|candidate|atob|decode|character/i.test(e.message) ? 'That is not a pairing code.' : e.message);
+  } finally {
+    p.busy = false;
+  }
+}
+$('pair-paste').addEventListener('input', () => gotPairCode($('pair-paste').value));
+$('pair-camera').onclick = async () => {
+  if (!pairing || pairing.stopCam) return;
+  try {
+    $('pair-video').classList.add('on');
+    pairing.stopCam = await PAIR.scan($('pair-video'), gotPairCode);
+  } catch (e) {
+    $('pair-video').classList.remove('on');
+    pairStatus(e.name === 'NotAllowedError' ? 'Camera blocked: paste the code instead.' : e.message);
+  }
+};
+$('pair-copy').onclick = async () => {
+  if (!pairing?.code) return;
+  try { await navigator.clipboard.writeText(pairing.code); $('pair-copy').textContent = 'Copied'; }
+  catch (e) { $('pair-paste').value = pairing.code; $('pair-paste').select(); }
+  setTimeout(() => { $('pair-copy').textContent = 'Copy code'; }, 2000);
+};
+$('pair-again').onclick = () => startPairing('host');
+$('host-stop').onclick = () => {
+  if (lanSession?.kind === 'host') lanSession.host.stop();
+  lanSession = null;
+  paintHost();
+};
+// leaving the page ends a hosted game: say so
+window.addEventListener('beforeunload', (e) => {
+  if (lanSession?.kind === 'host' && lanSession.host.players > 0) { e.preventDefault(); e.returnValue = ''; }
+});
+
+let playFlags = null;   // extra settings for the game page (the screensaver's)
+function startPlay(addrText, players, lan) {
+  const url = new URL(location.href);
+  url.search = lan ? (lan === 'host' || lan === 'paired' ? '' : '?lan=' + encodeURIComponent(lan)) : '?ip=' + encodeURIComponent(addrText);
+  history.replaceState(null, '', url);
+  $('menu-screens').hidden = true;
+  $('play').hidden = false;
+  $('play').innerHTML = '';
+  frames = [];
+  const muteOthers = players.length > 1 && (localStorage.getItem('aos.splitsound') || 'one') === 'one';
+  players.forEach((pl, n) => {
+    const q = new URLSearchParams({ ip: addrText, slot: pl.slot, embedded: 1, players: players.length });
+    if (lan) q.set('lan', lan === 'host' ? (lanSession?.host?.code || 'host') : lan);
+    for (const [k, v] of Object.entries(playFlags || {})) q.set(k, v);
+    q.set('kb', pl.device === 'pad' || pl.device === 'touch' ? '0' : '1');
+    if (pl.device === 'touch') q.set('touch', '1');
+    if (muteOthers && n > 0) q.set('mute', '1');
+    const relay = AOS.CFG.fixedRelay ? null : AOS.params.get('relay');
+    if (relay) q.set('relay', relay);
+    const f = document.createElement('iframe');
+    f.src = 'play.html?' + q;
+    f.allow = 'fullscreen; gamepad; autoplay; clipboard-write';
+    f.title = `Player ${pl.slot}`;
+    if (pl.device === 'pad') f.classList.add('padonly');
+    if (n === 1 && players.length === 2 && (localStorage.getItem('aos.facing') || 'same') === 'opposite') f.classList.add('facing');
+    $('play').append(f);
+    frames.push({ ...pl, iframe: f });
+  });
+  layout();
+  const kb = frames.find((f) => f.device !== 'pad');
+  if (kb) kb.iframe.addEventListener('load', () => kb.iframe.contentWindow.focus(), { once: true });
+}
+
+function layout() {
+  const n = frames.length;
+  const W = window.innerWidth, H = window.innerHeight;
+  const rects = [];
+  if (n === 1) rects.push([0, 0, W, H]);
+  else if (n === 2) {
+    if ((localStorage.getItem('aos.split2') || 'tb') === 'lr') rects.push([0, 0, W / 2, H], [W / 2, 0, W / 2, H]);
+    else rects.push([0, 0, W, H / 2], [0, H / 2, W, H / 2]);
+  } else if (n === 3) rects.push([0, 0, W, H / 2], [0, H / 2, W / 2, H / 2], [W / 2, H / 2, W / 2, H / 2]);
+  else rects.push([0, 0, W / 2, H / 2], [W / 2, 0, W / 2, H / 2], [0, H / 2, W / 2, H / 2], [W / 2, H / 2, W / 2, H / 2]);
+  frames.forEach((f, i) => {
+    const [x, y, w, h] = rects[i];
+    Object.assign(f.iframe.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  });
+}
+window.addEventListener('resize', layout);
+
+function stopPlay() {
+  $('play').innerHTML = '';
+  $('play').hidden = true;
+  frames = [];
+  const url = new URL(location.href);
+  url.search = '';
+  history.replaceState(null, '', url);
+  $('menu-screens').hidden = false;
+  if (typeof LOBBY_UI !== 'undefined' && LOBBY_UI.onPlayEnded()) return;
+  // a hosted game keeps running (Stop hosting ends it); a skirmish or the screensaver is over
+  if (lanSession?.kind === 'host' && lanSession.host.opts.private) {
+    clearTimeout(saverTimer);
+    const kind = lanSession.host.opts.kind;
+    lanSession.host.stop();
+    lanSession = null;
+    go(kind === 'skirmish' ? 's-host' : 's-main', false);
+    return;
+  }
+  if (lanSession?.kind === 'host') { go('s-host', false); return; }
+  if (lanSession?.kind === 'join') { lanSession.join.stop(); lanSession = null; go('s-lan', false); return; }
+  go(splitMode ? 's-split' : 's-main', false);
+}
+
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin || !ev.data) return;
+  if (ev.data.type === 'aos-leave') {
+    const i = frames.findIndex((f) => f.slot === ev.data.slot);
+    if (i >= 0) { frames[i].iframe.remove(); frames.splice(i, 1); }
+    if (!frames.length) stopPlay(); else layout();
+  }
+});
+
+// ---- gamepads: menus, lobby, and each player's own pad while playing ----
+let lastButtons = [];
+const menuHandlers = {
+  dir: (d) => {
+    const root = $(screen);
+    if (d === 'up') AOS.navMove(root, -1);
+    else if (d === 'down') AOS.navMove(root, 1);
+    else AOS.navAdjust(d === 'left' ? -1 : 1);
+  },
+  a: () => AOS.navActivate(),
+  b: () => { if (screen !== 's-main') back(); },
+};
+const menuNav = AOS.padNavigator(menuHandlers);
+const lobbyNavs = [];   // one per pad, so pads do not confuse each other's presses
+
+// Browsers hand live gamepad data only to the frame that has focus (Firefox; Chromium for
+// some setups); once a player's game frame is focused, this page may see frozen or no pads.
+// So read every frame's view and keep, for each pad, the one updated most recently.
+function readPads() {
+  const views = [navigator, ...frames.map((f) => { try { return f.iframe.contentWindow.navigator; } catch (e) { return null; } })];
+  const best = [];
+  for (const nav of views) {
+    let list;
+    try { list = nav?.getGamepads?.() || []; } catch (e) { continue; }
+    for (const gp of list) {
+      if (!gp || gp.connected === false) continue;
+      const cur = best[gp.index];
+      if (!cur || (gp.timestamp || 0) > (cur.timestamp || 0)) best[gp.index] = gp;
+    }
+  }
+  return best.map(AOS.snapshot);
+}
+
+function tick() {
+  requestAnimationFrame(tick);
+  const pads = readPads();
+  if (frames.length) {
+    for (const f of frames) {
+      const s = f.device === 'pad' ? pads[f.index] || null : f.device === 'any' ? AOS.mergedSnapshot(pads) : null;
+      try { f.iframe.contentWindow.aosPad?.(s); } catch (e) { /* loading */ }
+    }
+    return;
+  }
+  if (screen === 's-split') {
+    pads.forEach((s, i) => {
+      if (!s) return;
+      const was = lastButtons[i] || [];
+      if (AOS.pressed(s, 0) && !(was[0] > 0.5) && !slots.some((x) => x && x.device === 'pad' && x.index === i)) {
+        joinSlot({ device: 'pad', index: i });
+      } else if (AOS.pressed(s, 1) && !(was[1] > 0.5) && slots.some((x) => x && x.device === 'pad' && x.index === i)) {
+        leaveSlot({ device: 'pad', index: i });
+      } else if (slots.some((x) => x && x.device === 'pad' && x.index === i)) {
+        (lobbyNavs[i] ||= AOS.padNavigator({ ...menuHandlers, b: undefined }))(s);   // a joined pad drives the lobby's buttons
+      } else {
+        lobbyNavs[i] = null;
+      }
+      lastButtons[i] = s.buttons;
+    });
+    return;
+  }
+  if (settingsUi?.padTick(AOS.mergedSnapshot(pads))) return;
+  menuNav(AOS.mergedSnapshot(pads));
+}
+requestAnimationFrame(tick);
+
+// keyboard in menus
+window.addEventListener('keydown', (ev) => {
+  if (frames.length || settingsUi?.capturing()) return;
+  const typing = document.activeElement?.tagName === 'INPUT' && /text|search/.test(document.activeElement.type);
+  if (screen === 's-split' && ev.key === 'Enter' && !slots.some((s) => s && s.device === 'kb')
+      && !(document.activeElement?.tagName === 'BUTTON' || document.activeElement?.tagName === 'SELECT')) {
+    ev.preventDefault(); joinSlot({ device: 'kb' }); return;
+  }
+  if (screen === 's-split' && ev.key === 'Backspace' && !typing) { leaveSlot({ device: 'kb' }); return; }
+  if (ev.key === 'Escape' && screen !== 's-main') { ev.preventDefault(); back(); }
+  else if (ev.key === 'ArrowDown') { ev.preventDefault(); AOS.navMove($(screen), 1); }
+  else if (ev.key === 'ArrowUp') { ev.preventDefault(); AOS.navMove($(screen), -1); }
+  else if (!typing && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) { if (AOS.navAdjust(ev.key === 'ArrowLeft' ? -1 : 1)) ev.preventDefault(); }
+});
+// a tap on a free slot joins a touch player there; a mouse click joins the keyboard player
+let touchSeats = 0;
+$('slots').addEventListener('pointerup', (ev) => {
+  if (ev.target.tagName === 'BUTTON') return;
+  if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
+    const card = ev.target.closest('.slot');
+    const i = card && card.dataset.slot !== undefined ? Number(card.dataset.slot) : slots.indexOf(null);
+    if (i >= 0 && !slots[i]) { slots[i] = { device: 'touch', index: ++touchSeats }; paintSlots(); }
+  } else if (!slots.some((s) => s && s.device === 'kb')) {
+    joinSlot({ device: 'kb' });
+  }
+});
+
+// ---- full screen, installable page ----
+$('fullscreen').onclick = () => {
+  if (document.fullscreenElement) { document.exitFullscreen?.(); return; }
+  (document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }) || Promise.reject())
+    .then(() => window.screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {});
+};
+// ---- the apps: desktop (client/, Electron: window.aosApp) and Android (mobile/, config app) ----
+// Releases are on GitHub (AOS_CONFIG.repo for another copy's). The website offers them ("Get the
+// app"); the desktop app updates itself and says when to restart; the Android app asks GitHub for
+// the latest release and offers its .apk (Android installs it over this one: same signing key).
+const APP_REPO = /^[\w.-]+\/[\w.-]+$/.test(AOS.CFG.repo || '') ? AOS.CFG.repo : 'AgitationSkeleton/aceofspades_html5';
+const RELEASES = `https://github.com/${APP_REPO}/releases/latest`;
+const IN_APP = !!(window.aosApp || AOS.CFG.app);
+const newerVersion = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+};
+function offerUpdate(text, act) {
+  const b = $('update-btn');
+  b.textContent = text;
+  b.hidden = false;
+  b.onclick = () => { if (!frames.length) act(); };
+}
+if (!IN_APP) {
+  $('get-app').hidden = false;
+  $('get-app').onclick = () => window.open(RELEASES, '_blank', 'noopener');
+} else if (window.aosApp) {
+  window.aosApp.onUpdateReady((v) => offerUpdate(`Version ${v} ready: restart`, () => window.aosApp.restartToUpdate()));
+  window.aosApp.onUpdateAvailable((u) => offerUpdate(`Version ${u.version} is out: download`, () => window.open(u.url || RELEASES, '_blank')));
+} else if (AOS.CFG.app === 'android' && /^\d+(\.\d+)*$/.test(AOS.CFG.appVersion || '')) {
+  const DOWNLOADS = `https://github.com/${APP_REPO}/releases/download/`;
+  setTimeout(() => {
+    fetch(`https://api.github.com/repos/${APP_REPO}/releases/latest`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } })
+      .then((r) => (r.ok ? r.json() : null)).then((rel) => {
+        const v = String(rel?.tag_name || '').replace(/^v/, '');
+        if (!/^\d+(\.\d+)*$/.test(v) || rel.draft || rel.prerelease || !newerVersion(v, AOS.CFG.appVersion)) return;
+        const apk = (rel.assets || []).map((a) => String(a.browser_download_url || ''))
+          .find((u) => /\.apk$/i.test(u) && u.startsWith(DOWNLOADS) && !/%2e|%2f|\/\.\.?\//i.test(u));
+        offerUpdate(`Version ${v} is out: download`, () => window.open(apk || RELEASES, '_blank'));
+      }).catch(() => {});
+  }, 5000);
+}
+// the offline copy (sw.js): set up once the page has loaded and settled, so its downloads do not
+// compete with the game's own on a first visit (not in the apps: they carry their files)
+if (!IN_APP && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  const registerSw = () => setTimeout(() => navigator.serviceWorker.register('sw.js').then(watchUpdates).catch(() => {}), 4000);
+  if (document.readyState === 'complete') registerSw(); else window.addEventListener('load', registerSw, { once: true });
+}
+// Updates: the browser is asked for a newer build now and then (and on coming back to the tab); a
+// newer one downloads in the background and waits. The menu then offers "Update available"; a
+// game in progress is never reloaded: its pause menu only says the update installs on leaving.
+window.AOS_UPDATE_READY = false;
+function watchUpdates(reg) {
+  const ready = () => {
+    if (!reg.waiting || !navigator.serviceWorker.controller) return;
+    window.AOS_UPDATE_READY = true;
+    $('update-btn').hidden = false;
+  };
+  const check = () => { if (navigator.onLine !== false) reg.update().then(ready, () => {}); };
+  reg.addEventListener('updatefound', () => {
+    const w = reg.installing;
+    w?.addEventListener('statechange', () => { if (w.state === 'installed') ready(); });
+  });
+  ready();
+  setTimeout(check, 30000);
+  setInterval(check, 15 * 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  window.addEventListener('online', check);
+  // (only after the button: the very first install also changes the controller, mid-game perhaps)
+  let asked = false, reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (asked && !reloading) { reloading = true; location.reload(); } });
+  $('update-btn').onclick = () => {
+    if (frames.length) return;   // (not while a game runs: the button is not shown then anyway)
+    asked = true;
+    $('update-btn').textContent = 'Updating...';
+    if (reg.waiting) reg.waiting.postMessage({ type: 'skipWaiting' }); else location.reload();
+  };
+}
+// landscape only: locked where the browser allows it (installed app, full screen), else a prompt
+function checkOrientation() {
+  const portrait = window.innerHeight > window.innerWidth * 1.1;
+  $('rotate').hidden = !(AOS.touchDevice && portrait);
+}
+window.addEventListener('resize', checkOrientation);
+checkOrientation();
+const lockLandscape = () => window.screen.orientation?.lock?.('landscape').catch(() => {});
+lockLandscape();
+// In full screen, keys such as Ctrl+W (close tab), Ctrl+T, Ctrl+N and Ctrl+Q go to the game instead
+// of the browser (the Keyboard Lock API: Chromium, full screen only). Esc still leaves full screen.
+function keyboardLock() {
+  const k = navigator.keyboard;
+  if (!k?.lock) return;
+  if (document.fullscreenElement) k.lock(['KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyR', 'KeyS', 'KeyD', 'KeyA', 'Tab']).catch(() => {});
+  else k.unlock();
+}
+document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) lockLandscape(); keyboardLock(); });
+
+// installing as an app: Chromium's prompt, or Safari's Share > Add to Home Screen on iOS
+const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install').hidden = false;
+});
+window.addEventListener('appinstalled', () => { installPrompt = null; $('install').hidden = true; });
+$('install').onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null;
+  $('install').hidden = true;
+};
+if (!installed && iOS) { $('install-hint').textContent = 'To install: Share, then Add to Home Screen.'; $('install-hint').hidden = false; }
+if (installed) $('fullscreen').hidden = !document.fullscreenEnabled;
+
+// ---- start: ?ip= joins straight away ----
+const direct = AOS.parseAddress(AOS.params.get('ip'));
+const lanLinkCode = String(AOS.params.get('lan') || '').toUpperCase();
+if (direct) startPlay(direct.text, [{ slot: 1, device: 'any' }]);
+else if (/^[A-Z]{4}$/.test(lanLinkCode)) { go('s-lan', false); $('lan-code').value = lanLinkCode; lanJoin(lanLinkCode); }
+else go('s-main', false);

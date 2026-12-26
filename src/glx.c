@@ -35,6 +35,10 @@ int glx_version = 0;
 
 int glx_fog = 0;
 
+#ifdef __EMSCRIPTEN__
+int glx_web_vbo = 1;
+#endif
+
 static int glx_major_ver() {
 #ifdef OPENGL_ES
 	return 2;
@@ -128,8 +132,9 @@ void glx_displaylist_update(struct glx_displaylist* x, size_t size, int type, vo
 	x->size = size;
 
 #ifdef __EMSCRIPTEN__
-	/* Copy data into owned buffers so they survive tesselator_free */
-	{
+	/* Vertex buffers by default; client arrays (re-sent every frame, slow) only as a fallback */
+	if(!glx_web_vbo) {
+		/* Copy data into owned buffers so they survive tesselator_free */
 		size_t lv = ((type == GLX_DISPLAYLIST_NORMAL) ? sizeof(GLshort) : sizeof(GLfloat)) * 3;
 		size_t lc = x->has_color ? (sizeof(GLubyte) * 4) : 0;
 		size_t ln = x->has_normal ? (sizeof(GLbyte) * 3) : 0;
@@ -150,8 +155,37 @@ void glx_displaylist_update(struct glx_displaylist* x, size_t size, int type, vo
 			x->client_color = (char*)x->client_vertex + size * lv;
 		if(x->has_normal)
 			x->client_normal = (char*)x->client_vertex + size * (lv + lc);
+		return;
 	}
-	return;
+	/*
+		Emscripten's GL emulation reads attributes from a bound buffer as one
+		interleaved array (one stride for all), so pack [position][color][normal]
+		per vertex, padded to 4 bytes.
+	*/
+	{
+		size_t lv = ((type == GLX_DISPLAYLIST_NORMAL) ? sizeof(GLshort) : sizeof(GLfloat)) * 3;
+		size_t lc = x->has_color ? 4 : 0;
+		size_t ln = x->has_normal ? 3 : 0;
+		size_t stride = (lv + lc + ln + 3) & ~(size_t)3;
+		size_t total = size * stride;
+		if(total > x->client_alloc_size) {
+			x->client_alloc_size = total;
+			x->client_vertex = realloc(x->client_vertex, total);
+		}
+		char* out = x->client_vertex;
+		for(size_t k = 0; k < size; k++) {
+			char* v = out + k * stride;
+			memcpy(v, (char*)vertex + k * lv, lv);
+			if(lc)
+				memcpy(v + lv, color ? (char*)color + k * 4 : "\xff\xff\xff\xff", 4);
+			if(ln)
+				memcpy(v + lv + lc, normal ? (char*)normal + k * 3 : "\0\0\0", 3);
+		}
+		glBindBuffer(GL_ARRAY_BUFFER, x->modern);
+		glBufferData(GL_ARRAY_BUFFER, total ? total : 4, total ? out : NULL, GL_STATIC_DRAW);
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		return;
+	}
 #endif
 
 #ifndef OPENGL_ES
@@ -214,25 +248,40 @@ void glx_displaylist_update(struct glx_displaylist* x, size_t size, int type, vo
 
 void glx_displaylist_draw(struct glx_displaylist* x, int type) {
 #ifdef __EMSCRIPTEN__
-	/* Use client-side vertex arrays for Emscripten */
 	if(x->size == 0) return;
+
+	char* base_vertex = x->client_vertex;
+	char* base_color = x->client_color;
+	char* base_normal = x->client_normal;
+	GLsizei stride = 0;
+	if(glx_web_vbo) {
+		/* interleaved (see glx_displaylist_update): pointers are offsets into the bound buffer */
+		size_t lv = ((type == GLX_DISPLAYLIST_NORMAL) ? sizeof(GLshort) : sizeof(GLfloat)) * 3;
+		size_t lc = x->has_color ? 4 : 0;
+		size_t ln = x->has_normal ? 3 : 0;
+		stride = (lv + lc + ln + 3) & ~(size_t)3;
+		glBindBuffer(GL_ARRAY_BUFFER, x->modern);
+		base_vertex = NULL;
+		base_color = (char*)NULL + lv;
+		base_normal = (char*)NULL + lv + lc;
+	}
 
 	glEnableClientState(GL_VERTEX_ARRAY);
 
 	switch(type) {
-		case GLX_DISPLAYLIST_NORMAL: glVertexPointer(3, GL_SHORT, 0, x->client_vertex); break;
+		case GLX_DISPLAYLIST_NORMAL: glVertexPointer(3, GL_SHORT, stride, base_vertex); break;
 		case GLX_DISPLAYLIST_POINTS:
-		case GLX_DISPLAYLIST_ENHANCED: glVertexPointer(3, GL_FLOAT, 0, x->client_vertex); break;
+		case GLX_DISPLAYLIST_ENHANCED: glVertexPointer(3, GL_FLOAT, stride, base_vertex); break;
 	}
 
 	if(x->has_color) {
 		glEnableClientState(GL_COLOR_ARRAY);
-		glColorPointer(4, GL_UNSIGNED_BYTE, 0, x->client_color);
+		glColorPointer(4, GL_UNSIGNED_BYTE, stride, base_color);
 	}
 
 	if(x->has_normal) {
 		glEnableClientState(GL_NORMAL_ARRAY);
-		glNormalPointer(GL_BYTE, 0, x->client_normal);
+		glNormalPointer(GL_BYTE, stride, base_normal);
 	}
 
 	if(type == GLX_DISPLAYLIST_POINTS) {
@@ -246,6 +295,8 @@ void glx_displaylist_draw(struct glx_displaylist* x, int type) {
 	if(x->has_color)
 		glDisableClientState(GL_COLOR_ARRAY);
 	glDisableClientState(GL_VERTEX_ARRAY);
+	if(glx_web_vbo)
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
 #else
 #ifndef OPENGL_ES
 	if(!glx_version || settings.force_displaylist) {

@@ -1,0 +1,8 @@
+{
+  "appId": "xyz.viosarcade.aceofspades",
+  "appName": "Ace of Spades",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#000000"
+  }
+}

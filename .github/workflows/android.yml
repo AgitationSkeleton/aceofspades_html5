@@ -1,0 +1,76 @@
+# Android test builds: the site compiled here (dist/ is not committed), packed into the app
+# (mobile/, Capacitor), signed with the app's key and put on a GitHub pre-release
+# "Android test <n>", where testers download the .apk. Each build's version code is this
+# workflow's run number, so a new one installs over the last (same key: mobile/README.md).
+# Started by hand (Actions > Android test build > Run workflow) or by a tag android-v*.
+name: Android test build
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: What to test (shown on the release)
+        required: false
+  push:
+    tags: ['android-v*']
+permissions:
+  contents: write
+concurrency:
+  group: android-test
+  cancel-in-progress: false
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.3
+          actions-cache-folder: emsdk-cache
+      - name: Ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The site (scripts/build.sh)
+        run: bash scripts/build.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Into the app (mobile/web.mjs, cap sync)
+        working-directory: mobile
+        run: npm ci && npm run sync
+        env:
+          AOS_APP_VERSION: 0.1.${{ github.run_number }}
+      - name: The signing key
+        run: |
+          if [ -z "$AOS_KEYSTORE_BASE64" ]; then echo "::error::the AOS_KEYSTORE_BASE64 secret is not set (mobile/README.md)"; exit 1; fi
+          echo "$AOS_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/aos.jks"
+        env:
+          AOS_KEYSTORE_BASE64: ${{ secrets.AOS_KEYSTORE_BASE64 }}
+      - name: The APK
+        working-directory: mobile/android
+        run: chmod +x gradlew && ./gradlew assembleRelease "-PversionCode=${{ github.run_number }}" "-PversionName=0.1.${{ github.run_number }}" --no-daemon
+        env:
+          AOS_KEYSTORE: ${{ runner.temp }}/aos.jks
+          AOS_KEYSTORE_PASSWORD: ${{ secrets.AOS_KEYSTORE_PASSWORD }}
+          AOS_KEY_ALIAS: ${{ secrets.AOS_KEY_ALIAS }}
+          AOS_KEY_PASSWORD: ${{ secrets.AOS_KEY_PASSWORD }}
+      - name: The pre-release
+        run: |
+          n="${{ github.run_number }}"
+          f="AceOfSpades-0.1.$n-android.apk"
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "$f"
+          {
+            echo "Android test build $n ($(git log -1 --format=%h))."
+            echo
+            if [ -n "$NOTES" ]; then echo "**To test:** $NOTES"; echo; fi
+            echo "Changes:"
+            git log -8 --no-merges --format='- %s'
+            echo
+            echo "Open the .apk on the phone to install it (allow your browser to install apps if asked). It installs over the last test build and keeps your settings."
+          } > notes.md
+          gh release create "android-test-$n" "$f" --prerelease --title "Android test $n" --notes-file notes.md --target "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}

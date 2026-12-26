@@ -17,11 +17,7 @@
 	along with BetterSpades.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#ifdef __EMSCRIPTEN__
-#include "websocket_net.h"
-#else
 #include <enet/enet.h>
-#endif
 #include <math.h>
 #include <string.h>
 
@@ -41,6 +37,7 @@
 #include "particle.h"
 #include "texture.h"
 #include "chunk.h"
+#include "web_api.h"
 
 void (*packets[256])(void* data, int len) = {NULL};
 
@@ -66,12 +63,11 @@ int compressed_chunk_data_estimate = 0;
 struct network_stat network_stats[40];
 float network_stats_last = 0.0F;
 
-#ifndef __EMSCRIPTEN__
 ENetHost* client;
 ENetPeer* peer;
-#endif
 
 char network_custom_reason[17];
+static float network_map_started = 0.0F;
 
 const char* network_reason_disconnect(int code) {
 	if(*network_custom_reason)
@@ -94,9 +90,14 @@ static void printJoinMsg(int team, char* name) {
 		case TEAM_1: t = gamestate.team_1.name; break;
 		case TEAM_2: t = gamestate.team_2.name; break;
 		default:
-		case TEAM_SPECTATOR: t = "Spectator"; break;
+		case TEAM_SPECTATOR: t = web_team_name(team) ? (char*)web_team_name(team) : "Spectator"; break;
 	}
 	char s[64];
+#ifdef __EMSCRIPTEN__
+	if(web_mode == WEB_MODE_DM && team != TEAM_SPECTATOR)
+		sprintf(s, "%s joined the game", name);   // (free-for-all: no teams)
+	else
+#endif
 	sprintf(s, "%s joined the %s team", name, t);
 	chat_add(0, 0x0000FF, s);
 }
@@ -115,6 +116,24 @@ void read_PacketMapChunk(void* data, int len) {
 
 void read_PacketChatMessage(void* data, int len) {
 	struct PacketChatMessage* p = (struct PacketChatMessage*)data;
+#ifdef __EMSCRIPTEN__
+	{
+		// settings from a LAN game's host (hostserver/web/extras.c): not shown. Only from the
+		// server itself (a system message): a player's chat could otherwise say "\x01R ..." (a
+		// made-up round result for the high scores) or "\x01W 7" (weapons off) to every player
+		int body = len - (int)offsetof(struct PacketChatMessage, message);
+		const char* t = p->message;
+		if(body > 0 && (unsigned char)t[0] == 0xFF) {
+			t++;
+			body--;
+		}
+		if(body > 0 && t[0] == '\x01') {
+			if(p->chat_type == CHAT_SYSTEM)
+				web_ext_message(t, body);
+			return;
+		}
+	}
+#endif
 	char n[32] = {0};
 	char m[256];
 	switch(p->chat_type) {
@@ -134,11 +153,18 @@ void read_PacketChatMessage(void* data, int len) {
 			break;
 		case CHAT_ALL:
 		case CHAT_TEAM:
-			if(p->player_id < PLAYERS_MAX && players[p->player_id].connected) {
+			if(p->player_id < PLAYERS_MAX && players[p->player_id].connected && web_player_color(p->player_id) >= 0
+			   && players[p->player_id].team != TEAM_SPECTATOR) {
+				sprintf(m, "%s: ", players[p->player_id].name);   // (free-for-all: no team name)
+			} else if(p->player_id < PLAYERS_MAX && players[p->player_id].connected) {
 				switch(players[p->player_id].team) {
 					case TEAM_1: sprintf(n, "%s (%s)", players[p->player_id].name, gamestate.team_1.name); break;
 					case TEAM_2: sprintf(n, "%s (%s)", players[p->player_id].name, gamestate.team_2.name); break;
 					case TEAM_SPECTATOR: sprintf(n, "%s (Spectator)", players[p->player_id].name); break;
+					default:
+						sprintf(n, "%s (%s)", players[p->player_id].name,
+								web_team_name(players[p->player_id].team) ? web_team_name(players[p->player_id].team) : "?");
+						break;
 				}
 				sprintf(m, "%s: ", n);
 			} else {
@@ -156,19 +182,41 @@ void read_PacketChatMessage(void* data, int len) {
 
 	unsigned int color;
 	switch(p->chat_type) {
+#ifdef __EMSCRIPTEN__
+		case CHAT_SYSTEM: {   // (the host may ask for another colour: Zombie Infection's notices)
+			int nc = web_notice_color();
+			color = nc >= 0 ? (unsigned int)nc : 0x0000FF;
+			break;
+		}
+#else
 		case CHAT_SYSTEM: color = 0x0000FF; break;
+#endif
 		case CHAT_TEAM:
 			switch(players[p->player_id].connected ? players[p->player_id].team : players[local_player_id].team) {
 				case TEAM_1: color = rgb(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue); break;
 				case TEAM_2: color = rgb(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue); break;
 				case TEAM_SPECTATOR:
-				default: color = rgb(0, 0, 0); break;
+				default: {
+					int c = web_team_rgb(players[p->player_id].connected ? players[p->player_id].team : players[local_player_id].team);
+					color = c >= 0 ? rgb((c >> 16) & 255, (c >> 8) & 255, c & 255) : rgb(0, 0, 0);
+					break;
+				}
 			}
 			break;
 		default:
-		case CHAT_ALL: color = 0xFFFFFF; break;
+		case CHAT_ALL:
+			color = 0xFFFFFF;
+			if(p->player_id < PLAYERS_MAX && players[p->player_id].connected && web_player_color(p->player_id) >= 0) {
+				int c = web_player_color(p->player_id);   // (free-for-all: the speaker's own colour)
+				color = rgb((c >> 16) & 255, (c >> 8) & 255, c & 255);
+			}
+			break;
 	}
 	chat_add(0, color, m);
+#ifdef __EMSCRIPTEN__
+	if(p->chat_type == CHAT_SYSTEM)
+		web_weapon_chat(m);
+#endif
 }
 
 void read_PacketBlockAction(void* data, int len) {
@@ -295,8 +343,12 @@ void read_PacketStateData(void* data, int len) {
 	screen_current = SCREEN_TEAM_SELECT;
 	network_map_transfer = 0;
 	chat_popup_duration = 0;
+#ifdef __EMSCRIPTEN__
+	web_map_ready = 1;
+#endif
 
 	log_info("map data was %i bytes", compressed_chunk_data_offset);
+	float map_decode_start = window_time();
 	if(!network_map_cached) {
 		int avail_size = 1024 * 1024;
 		void* decompressed = malloc(avail_size);
@@ -306,6 +358,7 @@ void read_PacketStateData(void* data, int len) {
 		while(1) {
 			int r = libdeflate_zlib_decompress(d, compressed_chunk_data, compressed_chunk_data_offset, decompressed,
 											   avail_size, &decompressed_size);
+			// switch not fancy enough here, breaking out of the loop is not aesthetic
 			if(r == LIBDEFLATE_INSUFFICIENT_SPACE) {
 				avail_size += 1024 * 1024;
 				decompressed = realloc(decompressed, avail_size);
@@ -331,6 +384,8 @@ void read_PacketStateData(void* data, int len) {
 		free(compressed_chunk_data);
 		libdeflate_free_decompressor(d);
 	}
+	log_warn("map: %i bytes downloaded in %.0f ms, decoded in %.0f ms", compressed_chunk_data_offset,
+			 (map_decode_start - network_map_started) * 1000.0F, (window_time() - map_decode_start) * 1000.0F);
 }
 
 void read_PacketFogColor(void* data, int len) {
@@ -423,6 +478,7 @@ void read_PacketPlayerLeft(void* data, int len) {
 }
 
 void read_PacketMapStart(void* data, int len) {
+	network_map_started = window_time();
 	// ffs someone fix the wrong map size of 1.5mb
 	compressed_chunk_data_size = 1024 * 1024;
 	compressed_chunk_data = malloc(compressed_chunk_data_size);
@@ -431,6 +487,9 @@ void read_PacketMapStart(void* data, int len) {
 	network_logged_in = 0;
 	network_map_transfer = 1;
 	network_map_cached = 0;
+#ifdef __EMSCRIPTEN__
+	web_map_ready = 0;
+#endif
 
 	if(len == sizeof(struct PacketMapStart075)) {
 		struct PacketMapStart075* p = (struct PacketMapStart075*)data;
@@ -471,13 +530,11 @@ void read_PacketWorldUpdate(void* data, int len) {
 			for(int k = 0; k < (len / sizeof(struct PacketWorldUpdate075)); k++) { // supports up to 256 players
 				struct PacketWorldUpdate075* p
 					= (struct PacketWorldUpdate075*)(data + k * sizeof(struct PacketWorldUpdate075));
-				if(players[k].connected && players[k].alive && k != local_player_id) {
-					if(distance3D(players[k].pos.x, players[k].pos.y, players[k].pos.z, p->x, 63.0F - p->z, p->y)
-					   > 0.1F * 0.1F) {
-						players[k].pos.x = p->x;
-						players[k].pos.y = 63.0F - p->z;
-						players[k].pos.z = p->y;
-					}
+				// (a server may send (0, 0, 0) for a player it hides from this one, far away: the last
+				// known place is kept, not the map's corner)
+				if(players[k].connected && players[k].alive && k != local_player_id
+				   && (p->x != 0.0F || p->y != 0.0F || p->z != 0.0F)) {
+					player_server_position(k, p->x, 63.0F - p->z, p->y);
 					players[k].orientation.x = p->ox;
 					players[k].orientation.y = -p->oz;
 					players[k].orientation.z = p->oy;
@@ -489,13 +546,8 @@ void read_PacketWorldUpdate(void* data, int len) {
 					struct PacketWorldUpdate076* p
 						= (struct PacketWorldUpdate076*)(data + k * sizeof(struct PacketWorldUpdate076));
 					if(players[p->player_id].connected && players[p->player_id].alive
-					   && p->player_id != local_player_id) {
-						if(distance3D(players[k].pos.x, players[k].pos.y, players[k].pos.z, p->x, 63.0F - p->z, p->y)
-						   > 0.1F * 0.1F) {
-							players[p->player_id].pos.x = p->x;
-							players[p->player_id].pos.y = 63.0F - p->z;
-							players[p->player_id].pos.z = p->y;
-						}
+					   && p->player_id != local_player_id && (p->x != 0.0F || p->y != 0.0F || p->z != 0.0F)) {
+						player_server_position(p->player_id, p->x, 63.0F - p->z, p->y);
 						players[p->player_id].orientation.x = p->ox;
 						players[p->player_id].orientation.y = -p->oz;
 						players[p->player_id].orientation.z = p->oy;
@@ -565,6 +617,7 @@ void read_PacketKillAction(void* data, int len) {
 			local_player_death_time = window_time();
 			local_player_respawn_time = p->respawn_time;
 			local_player_respawn_cnt_last = 255;
+			sound_pitch_next(web_voice_pitch(local_player_id));
 			sound_create(SOUND_LOCAL, &sound_death, 0.0F, 0.0F, 0.0F);
 
 			if(p->player_id != p->killer_id) {
@@ -595,7 +648,8 @@ void read_PacketKillAction(void* data, int len) {
 				sprintf(m, "%s killed %s (Headshot)", players[p->killer_id].name, players[p->player_id].name);
 				break;
 			case KILLTYPE_MELEE:
-				sprintf(m, "%s killed %s (Spade)", players[p->killer_id].name, players[p->player_id].name);
+				sprintf(m, "%s killed %s (%s)", players[p->killer_id].name, players[p->player_id].name,
+						web_zombie(p->killer_id) ? "Zombie arms" : "Spade");
 				break;
 			case KILLTYPE_GRENADE:
 				sprintf(m, "%s killed %s (Grenade)", players[p->killer_id].name, players[p->player_id].name);
@@ -606,6 +660,9 @@ void read_PacketKillAction(void* data, int len) {
 		}
 		if(p->killer_id == local_player_id || p->player_id == local_player_id) {
 			chat_add(1, 0x0000FF, m);
+		} else if(web_player_color(p->killer_id) >= 0) {   // (free-for-all: the killer's own colour)
+			int c = web_player_color(p->killer_id);
+			chat_add(1, rgb((c >> 16) & 255, (c >> 8) & 255, c & 255), m);
 		} else {
 			switch(players[p->killer_id].team) {
 				case TEAM_1:
@@ -614,6 +671,12 @@ void read_PacketKillAction(void* data, int len) {
 				case TEAM_2:
 					chat_add(1, rgb(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue), m);
 					break;
+				default: {
+					int c = web_team_rgb(players[p->killer_id].team);
+					if(c >= 0)
+						chat_add(1, rgb((c >> 16) & 255, (c >> 8) & 255, c & 255), m);
+					break;
+				}
 			}
 		}
 	}
@@ -645,6 +708,7 @@ void read_PacketSetHP(void* data, int len) {
 	local_player_health = p->hp;
 	if(p->type == DAMAGE_SOURCE_GUN) {
 		local_player_last_damage_timer = window_time();
+		sound_pitch_next(web_voice_pitch(local_player_id));
 		sound_create(SOUND_LOCAL, &sound_hitplayer, 0.0F, 0.0F, 0.0F);
 	}
 	local_player_last_damage_x = p->x;
@@ -940,29 +1004,140 @@ void network_send(int id, void* data, int len) {
 		network_stats[0].outgoing += len + 1;
 		network_send_tmp[0] = id;
 		memcpy(network_send_tmp + 1, data, len);
-#ifdef __EMSCRIPTEN__
-		ws_send(network_send_tmp, len + 1);
-#else
 		enet_peer_send(peer, 0, enet_packet_create(network_send_tmp, len + 1, ENET_PACKET_FLAG_RELIABLE));
-#endif
 	}
 }
 
 unsigned int network_ping() {
-#ifdef __EMSCRIPTEN__
-	return 0;
-#else
 	return network_connected ? peer->roundTripTime : 0;
-#endif
 }
 
+#ifdef __EMSCRIPTEN__
+/*
+	Browser build: nothing may block, so connecting is a state that
+	network_update() advances every frame. The page hears about it
+	through web_event() (src/web_api.c).
+*/
+static int network_connecting = 0;
+static float network_connect_start = 0.0F;
+static int network_connect_version = 0;
+static char network_connect_ip[256];
+static int network_connect_port = 0;
+
+void network_disconnect() {
+	if(network_connected || network_connecting) {
+		enet_peer_disconnect_now(peer, 0);
+		enet_host_flush(client);
+		enet_peer_reset(peer);
+		network_connected = 0;
+		network_connecting = 0;
+		network_logged_in = 0;
+	}
+}
+
+int network_connect_sub(char* ip, int port, int version) {
+	ENetAddress address;
+	if(enet_address_set_host(&address, ip) < 0)
+		return 0;
+	address.port = port;
+	peer = enet_host_connect(client, &address, 1, version);
+	network_logged_in = 0;
+	*network_custom_reason = 0;
+	memset(network_stats, 0, sizeof(struct network_stat) * 40);
+	if(peer == NULL)
+		return 0;
+	network_connecting = 1;
+	network_connect_start = window_time();
+	network_connect_version = version;
+	return 1;
+}
+
+int network_connect(char* ip, int port) {
+	log_info("Connecting to %s at port %i", ip, port);
+	if(network_connected || network_connecting)
+		network_disconnect();
+	strncpy(network_connect_ip, ip, sizeof(network_connect_ip) - 1);
+	network_connect_port = port;
+	web_event("connecting", ip);
+	return network_connect_sub(ip, port, VERSION_075);
+}
+
+int network_identifier_split(char* addr, char* ip_out, int* port_out) {
+	// accepts aos://<32-bit int>[:port], aos://host[:port] and host[:port]
+	char* ip_start = strstr(addr, "aos://");
+	ip_start = ip_start ? ip_start + 6 : addr;
+	char* port_start = strrchr(ip_start, ':');
+	*port_out = port_start ? strtoul(port_start + 1, NULL, 10) : 32887;
+	size_t len = port_start ? (size_t)(port_start - ip_start) : strlen(ip_start);
+	if(len == 0 || len > 250)
+		return 0;
+
+	bool digits = true;
+	for(size_t k = 0; k < len; k++)
+		if(ip_start[k] < '0' || ip_start[k] > '9')
+			digits = false;
+
+	if(digits) {
+		unsigned int ip = strtoul(ip_start, NULL, 10);
+		sprintf(ip_out, "%i.%i.%i.%i", ip & 255, (ip >> 8) & 255, (ip >> 16) & 255, (ip >> 24) & 255);
+	} else {
+		memcpy(ip_out, ip_start, len);
+		ip_out[len] = 0;
+	}
+	return 1;
+}
+
+int network_connect_string(char* addr) {
+	char ip[256];
+	int port;
+	if(!network_identifier_split(addr, ip, &port))
+		return 0;
+	return network_connect(ip, port);
+}
+
+static void network_fail(const char* reason) {
+	chat_showpopup((char*)reason, 10.0F, rgb(255, 0, 0));
+	log_error("disconnected: %s", reason);
+	network_connected = 0;
+	network_connecting = 0;
+	network_logged_in = 0;
+	web_event("disconnected", reason);
+}
+
+// advances a pending connection; returns 0 if it failed
+static int network_update_connecting() {
+	ENetEvent event;
+	while(enet_host_service(client, &event, 0) > 0) {
+		switch(event.type) {
+			case ENET_EVENT_TYPE_CONNECT:
+				network_connecting = 0;
+				network_connected = 1;
+				network_received_packets = 0;
+				network_stats_last = window_time();
+				web_event("connected", network_connect_ip);
+				return 1;
+			case ENET_EVENT_TYPE_DISCONNECT:
+				enet_peer_reset(peer);
+				network_connecting = 0;
+				if(network_connect_version == VERSION_075 && event.data == 3)
+					return network_connect_sub(network_connect_ip, network_connect_port, VERSION_076);
+				network_fail(network_reason_disconnect(event.data));
+				return 0;
+			case ENET_EVENT_TYPE_RECEIVE: enet_packet_destroy(event.packet); break;
+			default: break;
+		}
+	}
+	if(window_time() - network_connect_start > 5.0F) {
+		enet_peer_reset(peer);
+		network_connecting = 0;
+		network_fail("No response");
+		return 0;
+	}
+	return 1;
+}
+#else
 void network_disconnect() {
 	if(network_connected) {
-#ifdef __EMSCRIPTEN__
-		ws_disconnect();
-		network_connected = 0;
-		network_logged_in = 0;
-#else
 		enet_peer_disconnect(peer, 0);
 		network_connected = 0;
 		network_logged_in = 0;
@@ -976,55 +1151,9 @@ void network_disconnect() {
 		}
 
 		enet_peer_reset(peer);
-#endif
 	}
 }
 
-#ifdef __EMSCRIPTEN__
-int network_connect_sub(char* ip, int port, int version) {
-	network_logged_in = 0;
-	*network_custom_reason = 0;
-	memset(network_stats, 0, sizeof(struct network_stat) * 40);
-
-	char url[256];
-	snprintf(url, sizeof(url), "ws://%s:%d/ws", ip, port);
-	log_info("WebSocket connecting to %s", url);
-
-	if(!ws_connect(url)) {
-		chat_showpopup("WebSocket connection failed", 3.0F, rgb(255, 0, 0));
-		return 0;
-	}
-
-	/* Wait for WebSocket to connect (up to 3 seconds, polling) */
-	float start = window_time();
-	while(window_time() - start < 3.0F) {
-		if(ws_is_connected()) {
-			network_received_packets = 0;
-			network_connected = 1;
-			return 1;
-		}
-		if(!ws_is_connecting()) {
-			chat_showpopup("Connection failed", 3.0F, rgb(255, 0, 0));
-			return 0;
-		}
-		/* Process events while waiting */
-		emscripten_sleep(10);
-	}
-
-	chat_showpopup("No response", 3.0F, rgb(255, 0, 0));
-	ws_disconnect();
-	return 0;
-}
-
-int network_connect(char* ip, int port) {
-	log_info("Connecting to %s at port %i (WebSocket)", ip, port);
-	if(network_connected) {
-		network_disconnect();
-	}
-	/* WebSocket connects directly, no version negotiation needed */
-	return network_connect_sub(ip, port, 0);
-}
-#else
 int network_connect_sub(char* ip, int port, int version) {
 	ENetAddress address;
 	ENetEvent event;
@@ -1068,7 +1197,6 @@ int network_connect(char* ip, int port) {
 	network_connected = 0;
 	return 0;
 }
-#endif
 
 int network_identifier_split(char* addr, char* ip_out, int* port_out) {
 	char* ip_start = strstr(addr, "aos://") + 6;
@@ -1095,29 +1223,19 @@ int network_identifier_split(char* addr, char* ip_out, int* port_out) {
 int network_connect_string(char* addr) {
 	char ip[32];
 	int port;
-#ifdef __EMSCRIPTEN__
-	/* For WebSocket, accept plain IP:port without aos:// prefix */
-	if(strncmp(addr, "aos://", 6) != 0) {
-		/* Treat as plain ip:port */
-		char* port_start = strchr(addr, ':');
-		if(port_start) {
-			strncpy(ip, addr, port_start - addr);
-			ip[port_start - addr] = 0;
-			port = strtoul(port_start + 1, NULL, 10);
-		} else {
-			strcpy(ip, addr);
-			port = 32887;
-		}
-		log_info("Direct connect to %s:%d", ip, port);
-		return network_connect(ip, port);
-	}
-#endif
 	if(!network_identifier_split(addr, ip, &port))
 		return 0;
 	return network_connect(ip, port);
 }
+#endif
 
 int network_update() {
+#ifdef __EMSCRIPTEN__
+	if(network_connecting && !network_update_connecting()) {
+		chunk_queue_blocks();
+		return 0;
+	}
+#endif
 	if(network_connected) {
 		if(window_time() - network_stats_last >= 1.0F) {
 			for(int k = 39; k > 0; k--)
@@ -1128,32 +1246,6 @@ int network_update() {
 			network_stats_last = window_time();
 		}
 
-#ifdef __EMSCRIPTEN__
-		/* Check if WebSocket is still connected */
-		if(!ws_is_connected()) {
-			hud_change(&hud_serverlist);
-			chat_showpopup("Connection lost", 10.0F, rgb(255, 0, 0));
-			log_error("WebSocket connection lost");
-			network_connected = 0;
-			network_logged_in = 0;
-			return 0;
-		}
-
-		/* Process all received WebSocket messages (must fit largest packet: MapChunk = 8192+1 bytes) */
-		uint8_t recv_buf[16384];
-		int recv_len;
-		while((recv_len = ws_recv(recv_buf, sizeof(recv_buf))) > 0) {
-			network_stats[0].ingoing += recv_len;
-			int id = recv_buf[0];
-			if(*packets[id]) {
-				log_debug("Packet id %i", id);
-				(*packets[id])(recv_buf + 1, recv_len - 1);
-			} else {
-				log_error("Invalid packet id %i, length: %i", id, recv_len - 1);
-			}
-			network_received_packets++;
-		}
-#else
 		ENetEvent event;
 		while(enet_host_service(client, &event, 0) > 0) {
 			switch(event.type) {
@@ -1171,6 +1263,18 @@ int network_update() {
 					break;
 				}
 				case ENET_EVENT_TYPE_DISCONNECT:
+#ifdef __EMSCRIPTEN__
+					// a 0.76 server refuses 0.75 right after accepting the connection
+					if(network_connect_version == VERSION_075 && event.data == 3 && network_received_packets == 0) {
+						enet_peer_reset(peer);
+						network_connected = 0;
+						network_connect_sub(network_connect_ip, network_connect_port, VERSION_076);
+						return 1;
+					}
+					event.peer->data = NULL;
+					network_fail(network_reason_disconnect(event.data));
+					return 0;
+#endif
 					hud_change(&hud_serverlist);
 					chat_showpopup(network_reason_disconnect(event.data), 10.0F, rgb(255, 0, 0));
 					log_error("server disconnected! reason: %s", network_reason_disconnect(event.data));
@@ -1180,7 +1284,6 @@ int network_update() {
 					return 0;
 			}
 		}
-#endif
 
 		if(network_logged_in && players[local_player_id].team != TEAM_SPECTATOR && players[local_player_id].alive) {
 			if(players[local_player_id].input.keys.packed != network_keys_last) {
@@ -1192,7 +1295,7 @@ int network_update() {
 				network_keys_last = players[local_player_id].input.keys.packed;
 			}
 			if(players[local_player_id].input.buttons.packed != network_buttons_last
-			   && players[local_player_id].input.keys.sprint == 0) {
+			   && (players[local_player_id].input.keys.sprint == 0 || web_sprint_fire)) {
 				struct PacketWeaponInput in;
 				in.player_id = local_player_id;
 				in.primary = players[local_player_id].input.buttons.lmb;
@@ -1210,7 +1313,7 @@ int network_update() {
 				network_tool_last = players[local_player_id].held_item;
 			}
 
-			if(window_time() - network_pos_update > 1.0F
+			if(window_time() - network_pos_update > WEB_POS_INTERVAL
 			   && distance3D(network_pos_last.x, network_pos_last.y, network_pos_last.z, players[local_player_id].pos.x,
 							 players[local_player_id].pos.y, players[local_player_id].pos.z)
 				   > 0.01F) {
@@ -1248,13 +1351,9 @@ int network_status() {
 }
 
 void network_init() {
-#ifdef __EMSCRIPTEN__
-	ws_init();
-#else
 	enet_initialize();
 	client = enet_host_create(NULL, 1, 1, 0, 0); // limit bandwidth here if you want to
 	enet_host_compress_with_range_coder(client);
-#endif
 
 	packets[PACKET_POSITIONDATA_ID] = read_PacketPositionData;
 	packets[PACKET_ORIENTATIONDATA_ID] = read_PacketOrientationData;

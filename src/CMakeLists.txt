@@ -1,6 +1,6 @@
 include(FetchContent)
 
-set(GIT_PROXY "https://gh-proxy.org/" CACHE STRING "Git proxy prefix for FetchContent")
+set(GIT_PROXY "" CACHE STRING "Git proxy prefix for FetchContent")
 
 FetchContent_Declare(
 	cglm
@@ -96,7 +96,7 @@ download_file_if_it_doesnt_exist(log.h https://raw.githubusercontent.com/xtreme8
 download_file_if_it_doesnt_exist(log.c https://raw.githubusercontent.com/xtreme8000/log.c/master/src/log.c)
 download_file_if_it_doesnt_exist(hashtable.c https://raw.githubusercontent.com/goldsborough/hashtable/master/hashtable.c)
 download_file_if_it_doesnt_exist(hashtable.h https://raw.githubusercontent.com/goldsborough/hashtable/master/hashtable.h)
-download_file_if_it_doesnt_exist(../deps/libdeflate.h https://raw.githubusercontent.com/ebiggers/libdeflate/master/libdeflate.h)
+download_file_if_it_doesnt_exist(../deps/libdeflate.h https://raw.githubusercontent.com/ebiggers/libdeflate/v1.18/libdeflate.h)
 download_optional_file_with_fallback(../bsresources.zip https://aos.party/bsresources.zip https://github.com/rs-v/WebSpades/releases/download/v1.0/bsresources.zip)
 download_file_if_it_doesnt_exist(microui.c https://raw.githubusercontent.com/rxi/microui/master/src/microui.c)
 download_file_if_it_doesnt_exist(microui.h https://raw.githubusercontent.com/rxi/microui/master/src/microui.h)
@@ -201,42 +201,60 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${BetterSpades_SOURCE_DIR}/cmake/Modu
 set(OpenGL_GL_PREFERENCE LEGACY)
 
 if(EMSCRIPTEN)
-	# Emscripten build: use built-in GLFW, OpenAL, GL ES
+	# Game data, staged at configure time: resources/ with the 0.75 assets from
+	# bsresources.zip over it (as the native build does). config.ini is left out:
+	# the page writes its own from the player's settings.
+	set(ASSETS ${CMAKE_BINARY_DIR}/assets)
+	file(REMOVE_RECURSE ${ASSETS})
+	file(COPY ${BetterSpades_SOURCE_DIR}/resources/ DESTINATION ${ASSETS}
+		PATTERN "config.ini" EXCLUDE PATTERN "icon.*" EXCLUDE)
+	if(EXISTS ${BetterSpades_SOURCE_DIR}/bsresources.zip)
+		file(ARCHIVE_EXTRACT INPUT ${BetterSpades_SOURCE_DIR}/bsresources.zip DESTINATION ${ASSETS})
+	else()
+		message(WARNING "bsresources.zip missing: the game will have no sounds or 0.75 models")
+	endif()
+
+	# Browser build. GLFW, OpenAL and GL come from Emscripten; ENet is built
+	# here with a WebSocket relay transport instead of UDP (deps/enet/web.c).
+	add_library(enet_web STATIC
+		${BetterSpades_SOURCE_DIR}/deps/enet/callbacks.c
+		${BetterSpades_SOURCE_DIR}/deps/enet/compress.c
+		${BetterSpades_SOURCE_DIR}/deps/enet/host.c
+		${BetterSpades_SOURCE_DIR}/deps/enet/list.c
+		${BetterSpades_SOURCE_DIR}/deps/enet/packet.c
+		${BetterSpades_SOURCE_DIR}/deps/enet/peer.c
+		${BetterSpades_SOURCE_DIR}/deps/enet/protocol.c
+		${BetterSpades_SOURCE_DIR}/deps/enet/web.c
+	)
+	target_include_directories(enet_web PUBLIC ${BetterSpades_SOURCE_DIR}/deps/enet/include)
+
+	target_sources(client PRIVATE web_api.c web_zombie.c)
 	target_compile_definitions(client PRIVATE USE_GLFW OPENGL_ES USE_SOUND LIBDEFLATE_STATIC)
-	target_compile_options(client PRIVATE -sUSE_GLFW=3 -sUSE_WEBGL2=1 -sLEGACY_GL_EMULATION=1 -sGL_UNSAFE_OPTS=0)
+	target_compile_options(client PRIVATE -sUSE_GLFW=3)
 	target_link_options(client PRIVATE
 		-sUSE_GLFW=3
-		-sUSE_WEBGL2=1
 		-sLEGACY_GL_EMULATION=1
 		-sGL_UNSAFE_OPTS=0
 		-sALLOW_MEMORY_GROWTH=1
 		-sINITIAL_MEMORY=134217728
-		-sMAXIMUM_MEMORY=1073741824
+		-sMAXIMUM_MEMORY=2147483648
+		-sSTACK_SIZE=1048576
 		-sFORCE_FILESYSTEM=1
-		-sFETCH=1
-		-sASYNCIFY=1
-		--shell-file ${BetterSpades_SOURCE_DIR}/shell.html
-		--preload-file ${BetterSpades_SOURCE_DIR}/resources@/
-		--js-library ${BetterSpades_SOURCE_DIR}/src/library_websocket.js
-		-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap']
-		-lidbfs.js
+		-sENVIRONMENT=web
+		-sEXIT_RUNTIME=0
+		-sEXPORTED_RUNTIME_METHODS=['FS','callMain','ccall','HEAP32']
+		-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']
+		--preload-file ${CMAKE_BINARY_DIR}/assets@/
+		--js-library ${BetterSpades_SOURCE_DIR}/src/web/library_relay.js
+		-lopenal
 	)
-	target_link_libraries(client libdeflate_static cglm vxl)
+	target_link_libraries(client enet_web libdeflate_static cglm vxl)
 	target_include_directories(client PRIVATE ${BetterSpades_SOURCE_DIR}/deps)
 	set_target_properties(client PROPERTIES
-		RUNTIME_OUTPUT_DIRECTORY ${BetterSpades_SOURCE_DIR}/build-wasm/BetterSpades
-		SUFFIX ".html"
+		RUNTIME_OUTPUT_DIRECTORY ${BetterSpades_SOURCE_DIR}/build-wasm/game
+		OUTPUT_NAME aos
+		SUFFIX ".js"
 	)
-	# Extract bsresources for Emscripten preload
-	if(EXISTS ${BetterSpades_SOURCE_DIR}/bsresources.zip)
-		add_custom_command(
-			TARGET client
-			PRE_BUILD
-			COMMENT "Extracting additional third-party assets for WASM..."
-			WORKING_DIRECTORY ${BetterSpades_SOURCE_DIR}/resources
-			COMMAND ${CMAKE_COMMAND} -E tar xzf ${BetterSpades_SOURCE_DIR}/bsresources.zip
-		)
-	endif()
 else()
 	# Native build
 	if(ENABLE_GLFW)

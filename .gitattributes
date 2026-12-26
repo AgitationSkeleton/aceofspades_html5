@@ -1,3 +1,6 @@
 *.c text eol=crlf
 *.h text eol=crlf
 * text=auto
+# left out of the source download (dist/source.tar.gz): this deployment's own settings
+server/deploy-windows/relay-settings.local.bat export-ignore
+server/worker/.dev.vars export-ignore

@@ -171,6 +171,7 @@ float player_height(const struct Player* p);
 float player_height2(const struct Player* p);
 void player_reposition(struct Player* p);
 void player_update(float dt, int locked);
+void player_server_position(int id, float x, float y, float z);
 void player_render_all(void);
 void player_render(struct Player* p, int id);
 void player_collision(const struct Player* p, Ray* ray, struct player_intersection* intersects);

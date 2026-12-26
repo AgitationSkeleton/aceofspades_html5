@@ -1,0 +1,197 @@
+# The apps, released on GitHub when a version tag is pushed (v1.2.3): the desktop app (client/:
+# Windows installer + zip, macOS dmg + zip, Linux AppImage + deb), where installed apps look for
+# updates, and the Android APK (mobile/), all in one release. The site is compiled once
+# (scripts/build.sh) and every app carries that same build.
+#
+# Updates: electron-builder --publish uploads, beside the installers, what electron-updater reads
+# (latest.yml, latest-mac.yml, latest-linux.yml and .blockmap files); the publish job checks they
+# are there before the release goes public. The Android app asks GitHub for the latest release.
+#
+# Secrets: AOS_KEYSTORE_BASE64, AOS_KEYSTORE_PASSWORD, AOS_KEY_ALIAS, AOS_KEY_PASSWORD (the
+# Android signing key: mobile/README.md). Optional code signing: WIN_CSC_LINK,
+# WIN_CSC_KEY_PASSWORD (Windows), CSC_LINK, CSC_KEY_PASSWORD (+ APPLE_ID,
+# APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID to notarize) for macOS.
+# Variable AOS_APP_SITE: the site whose relay and lobby the apps use (default in mobile/web.mjs).
+name: App
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+concurrency:
+  group: app-release
+  cancel-in-progress: false
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The version
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: The release notes
+        # release-notes.md when it changed since the last release, else a line per change; then
+        # how to install
+        run: |
+          prev="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)"
+          site="${AOS_APP_SITE:-https://aceofspades.viosarcade.xyz}"
+          {
+            echo "## What's new"
+            echo
+            if [ -f release-notes.md ] && { [ -z "$prev" ] || ! git diff --quiet "$prev" HEAD -- release-notes.md; }; then
+              cat release-notes.md
+            else
+              git log --no-merges --format='- %s' ${prev:+$prev..}HEAD | grep -v -i -E '^- merge' | head -40
+            fi
+            echo
+            echo "## Installing"
+            echo
+            echo "The same game as the website ($site) at this version. Download the one for your device below."
+            echo
+            echo "- **Windows:** the .exe installs it and keeps it up to date (the .zip runs without installing). Windows may warn that it does not know the publisher: More info, Run anyway."
+            echo "- **macOS:** the .dmg. The first time, right-click the app and choose Open."
+            echo "- **Linux:** the .AppImage: make it executable and run it (or the .deb)."
+            echo "- **Android:** open the .apk on the phone to install it, letting your browser install apps if asked. The app says when a new version is out."
+            echo "- **iPhone and iPad:** open the website in Safari: Share, Add to Home Screen."
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+        env:
+          AOS_APP_SITE: ${{ vars.AOS_APP_SITE }}
+      - name: A draft release for the builds
+        run: gh release create "v${{ steps.version.outputs.version }}" --target "$GITHUB_SHA" --draft --title "Ace of Spades HTML5 v${{ steps.version.outputs.version }}" --notes-file "$RUNNER_TEMP/notes.md" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.3
+          actions-cache-folder: emsdk-cache
+      - name: Ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The site (scripts/build.sh)
+        run: bash scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist/
+          include-hidden-files: true
+          retention-days: 3
+  desktop:
+    needs: [draft, site]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The game's files for the app
+        shell: bash
+        run: AOS_APP=desktop AOS_APP_OUT=build/app-site AOS_APP_VERSION="${{ needs.draft.outputs.version }}" node mobile/web.mjs
+        env:
+          AOS_APP_SITE: ${{ vars.AOS_APP_SITE }}
+      - run: npm ci
+        working-directory: client
+      - run: npm version "${{ needs.draft.outputs.version }}" --no-git-tag-version --allow-same-version
+        working-directory: client
+      - run: npm test
+        working-directory: client
+      - name: Build and upload
+        shell: bash
+        working-directory: client
+        run: |
+          for v in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || unset "$v"
+          done
+          case "$RUNNER_OS" in Windows) p=--win ;; macOS) p=--mac ;; *) p=--linux ;; esac
+          node "$(node -p "require.resolve('electron-builder/cli.js')")" "$p" --publish always
+          ls -l dist
+          ls dist | grep -E -q '^AceOfSpades-.*\.(exe|dmg|AppImage)$' || { echo "::error::no installer was built"; exit 1; }
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ startsWith(matrix.os, 'macos') && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ startsWith(matrix.os, 'macos') && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+  android:
+    needs: [draft, site]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Into the app (mobile/web.mjs, cap sync)
+        working-directory: mobile
+        run: npm ci && npm run sync
+        env:
+          AOS_APP_VERSION: ${{ needs.draft.outputs.version }}
+          AOS_APP_SITE: ${{ vars.AOS_APP_SITE }}
+      - name: The signing key
+        run: |
+          if [ -z "$AOS_KEYSTORE_BASE64" ]; then echo "::error::the AOS_KEYSTORE_BASE64 secret is not set (mobile/README.md)"; exit 1; fi
+          echo "$AOS_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/aos.jks"
+        env:
+          AOS_KEYSTORE_BASE64: ${{ secrets.AOS_KEYSTORE_BASE64 }}
+      # (version codes from 1000: above every test build, so a release installs over them)
+      - name: The APK
+        working-directory: mobile/android
+        run: chmod +x gradlew && ./gradlew assembleRelease "-PversionCode=$((1000 + ${{ github.run_number }}))" "-PversionName=${{ needs.draft.outputs.version }}" --no-daemon
+        env:
+          AOS_KEYSTORE: ${{ runner.temp }}/aos.jks
+          AOS_KEYSTORE_PASSWORD: ${{ secrets.AOS_KEYSTORE_PASSWORD }}
+          AOS_KEY_ALIAS: ${{ secrets.AOS_KEY_ALIAS }}
+          AOS_KEY_PASSWORD: ${{ secrets.AOS_KEY_PASSWORD }}
+      - name: Into the release
+        run: |
+          f="AceOfSpades-${{ needs.draft.outputs.version }}-android.apk"
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "$f"
+          gh release upload "v${{ needs.draft.outputs.version }}" "$f" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+  publish:
+    needs: [draft, desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The update metadata is there
+        run: |
+          assets="$(gh release view "v${{ needs.draft.outputs.version }}" --json assets --jq '.assets[].name')"
+          echo "$assets"
+          for want in '^latest\.yml$' '^latest-mac\.yml$' '^latest-linux\.yml$' '\.exe$' '\.blockmap$' '-mac-.*\.zip$' '\.AppImage$' '\.deb$' 'android\.apk$'; do
+            echo "$assets" | grep -E -q -- "$want" || { echo "::error::the release has no asset matching $want"; exit 1; }
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: gh release edit "v${{ needs.draft.outputs.version }}" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ace of Spades</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon.ico" sizes="any">
+<link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ace of Spades">
+<meta name="mobile-web-app-capable" content="yes">
+</head>
+<body class="shell">
+<canvas id="flyby" aria-hidden="true"></canvas>
+
+<main id="menu-screens">
+  <section id="s-main" class="screen">
+    <h1 class="logo"><img src="assets/splash.png" alt="Ace of Spades"><span class="tag">CLASSIC 0.75</span></h1>
+    <label class="row big-name"><span class="label">Name</span><input id="name" class="nav" type="text" maxlength="15" spellcheck="false"></label>
+    <div class="buttons column">
+      <button class="nav big update" id="update-btn" hidden>Update available: reload</button>
+      <button class="nav big" id="connect" hidden></button>
+      <button class="nav big" id="skirmish-btn">Skirmish</button>
+      <button class="nav big" data-go="s-multi">Multiplayer</button>
+      <button class="nav" data-go="s-levels">Saved levels</button>
+      <button class="nav" data-go="s-scores" data-lobby>High scores</button>
+      <button class="nav" id="screensaver-btn">Screensaver</button>
+      <button class="nav" data-go="s-settings">Settings</button>
+      <button class="nav" data-go="s-credits">Credits</button>
+      <button class="nav" id="fullscreen">Full screen</button>
+      <button class="nav" id="install" hidden>Install app</button>
+      <button class="nav" id="get-app" hidden>Get the app</button>
+    </div>
+    <p class="hint" id="install-hint" hidden></p>
+  </section>
+
+  <section id="s-multi" class="screen" hidden>
+    <h2>Multiplayer</h2>
+    <div class="buttons column">
+      <button class="nav" id="online-host" data-lobby>Host a game</button>
+      <button class="nav" data-go="s-joincode" data-lobby>Join by code</button>
+      <button class="nav" data-go="s-find" data-lobby>Find game</button>
+      <button class="nav" data-go="s-lan">LAN</button>
+      <button class="nav" data-go="s-bt">Bluetooth</button>
+      <button class="nav" data-go="s-servers" data-free>Servers</button>
+      <button class="nav" data-go="s-direct" data-free>Join by address</button>
+      <button class="nav" data-go="s-split">Splitscreen</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+  </section>
+
+  <section id="s-find" class="screen" hidden>
+    <h2>Find game</h2>
+    <div class="toolbar">
+      <input id="find-q" class="nav" type="search" placeholder="Search" spellcheck="false">
+      <button class="nav" id="find-refresh">Refresh</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+    <div class="list" id="find-list"><p class="hint">Looking...</p></div>
+  </section>
+
+  <section id="s-joincode" class="screen" hidden>
+    <h2>Join by code</h2>
+    <label class="row"><span class="label">Room code</span><input id="jc-code" class="nav" type="text" maxlength="5" placeholder="CODE" spellcheck="false" autocapitalize="characters" autocomplete="off"></label>
+    <label class="row"><span class="label">Password</span><input id="jc-pass" class="nav" type="password" maxlength="16" placeholder="if it has one" autocomplete="off"></label>
+    <p class="hint" id="jc-error"></p>
+    <div class="buttons">
+      <button class="nav big" id="jc-join">Join</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+  </section>
+
+  <section id="s-room" class="screen wide-screen" hidden>
+    <h2><span id="room-title">Room</span> <span class="room-code" id="room-code"></span></h2>
+    <div class="room-grid">
+      <div class="panel room-players"><h3>Players</h3><div id="room-slots"></div></div>
+      <div class="panel room-chat"><h3>Chat</h3>
+        <div class="chat-log" id="room-log"></div>
+        <input id="room-say" class="nav" type="text" maxlength="100" placeholder="Say something (Enter)" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="panel room-info"><h3>Game</h3><div id="room-settings"></div>
+        <div class="buttons"><button class="nav small" id="room-copy">Copy link</button><button class="nav small" id="room-edit">Change settings</button></div>
+      </div>
+    </div>
+    <p class="hint" id="room-status"></p>
+    <div class="buttons">
+      <button class="nav big" id="room-go">Ready</button>
+      <button class="nav" id="room-team">Switch team</button>
+      <button class="nav" id="room-leave">Leave</button>
+    </div>
+  </section>
+
+  <section id="s-bt" class="screen" hidden>
+    <h2>Bluetooth</h2>
+    <p class="hint">Turn on <b>Bluetooth tethering</b> on the host's phone, pair the other devices and connect them to it.
+      Then one device hosts a LAN game and the others join it or pair with it. Best for 2 to 4 players.</p>
+    <div class="buttons column">
+      <button class="nav big" id="bt-host">Host a game</button>
+      <button class="nav" data-go="s-lan">Join a game</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+  </section>
+
+  <section id="s-credits" class="screen" hidden>
+    <h2>Credits</h2>
+    <div class="toolbar"><button class="nav" data-back>Back</button></div>
+    <div class="credits-body" id="credits-body">
+      <div class="credit nav" tabindex="0"><h3>Ace of Spades</h3>
+        <p>Ace of Spades (classic, version 0.75) was created by Ben Aksoy. Jagex took the game over in 2012.</p>
+        <p>The 0.75 models, sounds and logo come from the original game, as packaged by the BetterSpades project. Ace of Spades and its assets belong to their owners; this is an unofficial, non-commercial fan port, not affiliated with or endorsed by them.</p></div>
+      <div class="credit nav" tabindex="0"><h3>Music</h3>
+        <p>Menu music by The Naive Machine, from Jagex's Ace of Spades (2012).</p></div>
+      <div class="credit nav" tabindex="0"><h3>Game client</h3>
+        <p><a href="https://github.com/xtreme8000/BetterSpades" target="_blank" rel="noopener noreferrer">BetterSpades</a> by ByteBit (xtreme8000) and contributors. <a href="licenses/GPL-3.0.txt" target="_blank" rel="noopener noreferrer">GPL-3.0</a>.</p>
+        <p><a href="https://github.com/rs-v/WebSpades" target="_blank" rel="noopener noreferrer">WebSpades</a>, the WebAssembly port of BetterSpades, by rs-v. GPL-3.0.</p></div>
+      <div class="credit nav" tabindex="0"><h3>Skirmish and LAN server</h3>
+        <p><a href="https://github.com/SpadesX/SpadesX" target="_blank" rel="noopener noreferrer">SpadesX</a> by the SpadesX project: Haxk20 (main developer), Rakete, CircumScriptor, xtreme8000, rndtrash, lancilloty, jessehorne. GPL-3.0.</p>
+        <p>Physics code from pyspades by Mathias Kaerlev. GPL-3.0.</p></div>
+      <div class="credit nav" tabindex="0"><h3>Fonts</h3>
+        <p>Fixedsys Excelsior 3.01 by Darien Valentine, released for free use.</p></div>
+      <div class="credit nav" tabindex="0"><h3>Libraries: game</h3>
+        <p>ENet (Lee Salzman, MIT) &middot; libvxl (ByteBit, MIT) &middot; libdeflate (Eric Biggers, MIT) &middot; cglm (Recep Aslantas, MIT) &middot; LodePNG (Lode Vandevenne, zlib) &middot; inih (Ben Hoyt, BSD-3-Clause) &middot; parson (Krzysztof Gabis, MIT) &middot; log.c and microui (rxi, MIT) &middot; hashtable (goldsborough, MIT) &middot; stb_truetype (Sean Barrett, public domain) &middot; dr_wav (David Reid, public domain) &middot; http.h (Mattias Gustavsson, public domain)</p></div>
+      <div class="credit nav" tabindex="0"><h3>Libraries: server and page</h3>
+        <p>json-c (MIT) &middot; libmapvxl (SpadesX, MIT) &middot; tomlc99 (CK Tan, MIT) &middot; uthash (Troy D. Hanson, BSD-1-Clause) &middot; zlib (Jean-loup Gailly and Mark Adler, zlib) &middot; qrcode-generator (Kazuhiko Arase, MIT) &middot; jsQR (Cosmo Wolfe, Apache-2.0)</p>
+        <p>Built with Emscripten (MIT / University of Illinois/NCSA), including musl libc (MIT). <a href="licenses/NOTICES.txt" target="_blank" rel="noopener noreferrer">Licence notices</a></p></div>
+      <div class="credit nav" tabindex="0"><h3>Thanks</h3>
+        <p><a href="https://github.com/piqueserver/piqueserver" target="_blank" rel="noopener noreferrer">piqueserver</a> and the community servers this client plays on.</p></div>
+      <div class="credit nav" tabindex="0"><h3>This port</h3>
+        <p>Ace of Spades HTML5: the browser port, the WebSocket relay, menus, splitscreen, touch controls, LAN hosting, online rooms and random maps. Free software under the <a href="licenses/GPL-3.0.txt" target="_blank" rel="noopener noreferrer">GNU GPL 3.0</a>: you may use, study, change and share it under those terms.</p>
+        <p><a href="source.tar.gz" download>Source code</a> (everything this site is built from) &middot; <a href="licenses/NOTICES.txt" target="_blank" rel="noopener noreferrer">Licence notices</a></p></div>
+    </div>
+  </section>
+
+  <section id="s-scores" class="screen" hidden>
+    <h2>High scores</h2>
+    <div class="toolbar">
+      <select id="scores-period" class="nav" aria-label="Period"><option value="week">This week</option><option value="all">All time</option></select>
+      <select id="scores-mode" class="nav" aria-label="Mode"><option value="all">Every mode</option><option value="tdm">Team deathmatch</option><option value="dm">Deathmatch</option><option value="ctf">Capture the flag</option><option value="babel">Babel</option><option value="zombie">Zombie Infection</option></select>
+      <button class="nav" data-back>Back</button>
+    </div>
+    <div class="list" id="scores-list"></div>
+    <p class="hint">Rounds played in games hosted from this page: wins, then kills.</p>
+  </section>
+
+  <section id="s-levels" class="screen" hidden>
+    <h2>Saved levels</h2>
+    <div class="toolbar">
+      <button class="nav" id="levels-import">Import level...</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+    <input id="levels-file" type="file" accept=".vxl,.toml" multiple hidden>
+    <p class="hint" id="levels-msg"></p>
+    <div class="level-grid" id="level-grid"></div>
+  </section>
+
+  <section id="s-servers" class="screen" hidden>
+    <h2 id="servers-title">Servers</h2>
+    <div class="toolbar">
+      <input id="filter" class="nav" type="search" placeholder="Search" spellcheck="false">
+      <button class="nav" id="refresh">Refresh</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+    <div class="list" id="server-list"><p class="hint">Loading...</p></div>
+  </section>
+
+  <section id="s-direct" class="screen" hidden>
+    <h2>Join by address</h2>
+    <label class="row"><span class="label">Address</span><input id="address" class="nav" type="text" placeholder="aos://... or host:port" spellcheck="false"></label>
+    <p class="hint" id="direct-error"></p>
+    <div class="buttons">
+      <button class="nav big" id="direct-join">Join</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+  </section>
+
+  <section id="s-split" class="screen" hidden>
+    <h2>Splitscreen</h2>
+    <p class="hint"><b>A</b> / <b>Enter</b> / <b>tap</b> to join. <b>B</b> / <b>Backspace</b> to leave.</p>
+    <div class="slots" id="slots"></div>
+    <label class="row"><span class="label">Two players</span>
+      <select id="split2" class="nav"><option value="tb">Top and bottom</option><option value="lr">Side by side</option></select></label>
+    <label class="row"><span class="label">Player 2 faces</span>
+      <select id="facing" class="nav"><option value="same">The same way</option><option value="opposite">Facing player 1</option></select></label>
+    <label class="row"><span class="label">Sound</span>
+      <select id="splitsound" class="nav"><option value="one">Player 1 only</option><option value="all">Every player</option></select></label>
+    <div class="buttons">
+      <button class="nav big" id="split-connect" hidden></button>
+      <button class="nav big" id="split-servers" data-free>Choose server</button>
+      <button class="nav" id="split-direct" data-free>Join by address</button>
+      <button class="nav" id="split-lan">LAN game</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+  </section>
+
+  <section id="s-lan" class="screen" hidden>
+    <h2 id="lan-title">LAN game</h2>
+    <p class="hint">Play with devices on the same Wi-Fi.</p>
+    <h3>Join</h3>
+    <div class="list" id="lan-list"><p class="hint">Looking...</p></div>
+    <div class="code-join">
+      <input id="lan-code" class="nav" type="text" maxlength="4" placeholder="CODE" aria-label="Game code" spellcheck="false" autocapitalize="characters" autocomplete="off">
+      <button class="nav big" id="lan-join">Join</button>
+      <button class="nav" id="lan-pair">Pair without internet</button>
+    </div>
+    <p class="hint" id="lan-error"></p>
+    <h3>Host</h3>
+    <div class="buttons">
+      <button class="nav big" id="lan-host">Host a game</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+  </section>
+
+  <section id="s-host" class="screen" hidden>
+    <h2 id="host-title">Host a LAN game</h2>
+    <div class="host-options">
+    <label class="row" id="host-name-row"><span class="label">Game name</span><input id="host-name" class="nav" type="text" maxlength="40" spellcheck="false"></label>
+    <div class="row" id="host-access-row"><span class="label">Privacy</span><span class="inline-pair">
+      <select id="host-access" class="nav" aria-label="Privacy"><option value="public">Public</option><option value="password">Password</option><option value="invite">Invite only</option></select>
+      <input id="host-pass" class="nav" type="text" maxlength="16" placeholder="Password" aria-label="Password" autocomplete="off" spellcheck="false"></span></div>
+    <div class="row" id="host-max-row"><span class="label">Players</span><span class="inline-pair">
+      <select id="host-max" class="nav" aria-label="Most players"><option>4</option><option>8</option><option>12</option><option selected>16</option><option>24</option><option>32</option></select>
+      <select id="host-readyup" class="nav" aria-label="Start rule"><option value="1">Start when everyone is ready</option><option value="0">Host starts any time</option></select></span></div>
+    <label class="row"><span class="label">Mode</span>
+      <select id="host-mode" class="nav"><option value="ctf">Capture the flag</option><option value="tdm">Team deathmatch</option><option value="dm">Deathmatch (free-for-all)</option><option value="babel">Babel</option><option value="creative">Creative</option><option value="zombie">Zombie Infection</option></select></label>
+    <label class="row"><span class="label">Map</span>
+      <select id="host-map" class="nav"><option value="random">Random map</option><option value="Border_Hallway">Border Hallway</option><optgroup id="host-saved" label="Saved levels"></optgroup><option value="import">Import level...</option></select></label>
+    <label class="row" id="host-type-row"><span class="label">Map type</span>
+      <select id="host-type" class="nav"><option value="any">Surprise me</option>
+        <optgroup label="Natural"><option value="classic" selected>Rolling hills</option><option value="island">Island</option><option value="inland">Valley</option><option value="archipelago">Archipelago</option><option value="floating">Floating islands</option><option value="flat">Flatlands</option></optgroup>
+        <optgroup label="Built"><option value="city">City</option><option value="western">Western town</option><option value="trenches">Trenches</option><option value="castle">Castles</option><option value="canyon">Canyon</option></optgroup></select></label>
+    <label class="row" id="host-theme-row"><span class="label">Theme</span>
+      <select id="host-theme" class="nav"><option value="normal" selected>Normal</option><option value="tropical">Tropical</option><option value="hell">Hell</option><option value="snow">Snow</option><option value="random">Random</option></select></label>
+    <label class="row" id="host-size-row"><span class="label">World size</span>
+      <select id="host-size" class="nav"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option><option value="huge" selected>Huge</option></select>
+      <span class="hint" id="host-size-hint"></span></label>
+    <input id="host-file" type="file" accept=".vxl,.toml" multiple hidden>
+    <label class="row" id="host-caps-row"><span class="label">Captures to win</span><input id="host-caps" class="nav" type="number" min="1" max="50" value="10"></label>
+    <label class="row" id="host-frags-row"><span class="label">Frag limit</span><input id="host-frags" class="nav" type="number" min="0" max="255" value="30"></label>
+    <label class="row" id="host-time-row"><span class="label" id="host-time-label">Time limit (min)</span><input id="host-time" class="nav" type="number" min="0" max="120" value="15"></label>
+    <label class="row" id="host-teamcount-row"><span class="label">Teams</span>
+      <select id="host-teams" class="nav"><option value="2">Two teams</option><option value="3">Three teams</option><option value="4">Four teams</option></select></label>
+    <div class="row" id="host-teams-row"><span class="label">Team names</span><span class="inline-pair">
+      <input id="host-t1name" class="nav" type="text" maxlength="10" value="Blue" aria-label="Team 1 name"><input id="host-t1color" class="nav" type="color" value="#0000ff" aria-label="Team 1 colour">
+      <input id="host-t2name" class="nav" type="text" maxlength="10" value="Green" aria-label="Team 2 name"><input id="host-t2color" class="nav" type="color" value="#00ff00" aria-label="Team 2 colour">
+      <span id="host-t3" class="inline-pair"><input id="host-t3name" class="nav" type="text" maxlength="10" value="Red" aria-label="Team 3 name"><input id="host-t3color" class="nav" type="color" value="#ff0000" aria-label="Team 3 colour"></span>
+      <span id="host-t4" class="inline-pair"><input id="host-t4name" class="nav" type="text" maxlength="10" value="Yellow" aria-label="Team 4 name"><input id="host-t4color" class="nav" type="color" value="#ffe600" aria-label="Team 4 colour"></span></span></div>
+    <label class="row" id="host-ff-row"><span class="label">Friendly fire</span><input id="host-ff" class="nav" type="checkbox"></label>
+    <label class="row" id="host-fall-row"><span class="label">Fall damage</span><input id="host-fall" class="nav" type="checkbox" checked></label>
+    <label class="row" id="host-sprintfire-row"><span class="label">Fire while sprinting</span><input id="host-sprintfire" class="nav" type="checkbox"></label>
+    <label class="row" id="host-lmsbonus-row"><span class="label">Last Man Standing bonus</span><input id="host-lmsbonus" class="nav" type="checkbox" checked title="The last survivor moves, fires and reloads half as fast again"></label>
+    <label class="row" id="host-lmsreveal-row"><span class="label">Reveal Last Man Standing</span><input id="host-lmsreveal" class="nav" type="checkbox" checked title="The last survivor shows on everyone's map"></label>
+    <label class="row" id="host-blockphys-row"><span class="label">Block physics</span><input id="host-blockphys" class="nav" type="checkbox" checked></label>
+    <div class="row"><span class="label">Bots</span><span class="inline-pair">
+      <select id="host-bots" class="nav" aria-label="Bots"><option value="0">None</option><option>2</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>16</option><option>20</option><option>24</option></select>
+      <select id="host-skill" class="nav" aria-label="Bot skill"><option value="25">Easy</option><option value="45" selected>Normal</option><option value="70">Hard</option><option value="90">Expert</option></select></span></div>
+    <div class="row"><span class="label">Weapons</span><span class="weapon-rules">
+      <select id="host-wpreset" class="nav" aria-label="Weapon preset"><option value="0">Everything</option><option value="56">Guns only</option><option value="39">Spade and building</option><option value="55">Spade only</option><option value="32">No grenades</option><option value="8">No spade</option><option value="custom">Custom</option></select>
+      <span class="weapon-list">
+        <label><input type="checkbox" class="nav" data-off="1" checked><canvas class="wicon" data-kv6="semi" width="48" height="16"></canvas>Rifle</label>
+        <label><input type="checkbox" class="nav" data-off="2" checked><canvas class="wicon" data-kv6="smg" width="48" height="16"></canvas>SMG</label>
+        <label><input type="checkbox" class="nav" data-off="4" checked><canvas class="wicon" data-kv6="shotgun" width="48" height="16"></canvas>Shotgun</label>
+        <label><input type="checkbox" class="nav" data-off="8" checked><canvas class="wicon" data-kv6="spade" width="48" height="16"></canvas>Spade</label>
+        <label><input type="checkbox" class="nav" data-off="16" checked><canvas class="wicon" data-kv6="block" width="48" height="16"></canvas>Blocks</label>
+        <label><input type="checkbox" class="nav" data-off="32" checked><canvas class="wicon" data-kv6="grenade" width="48" height="16"></canvas>Grenades</label>
+      </span></span></div>
+    </div>
+    <div id="host-status" class="hint"></div>
+    <div class="buttons">
+      <button class="nav big" id="host-start">Start hosting</button>
+      <button class="nav big" id="host-play" hidden>Play</button>
+      <button class="nav" id="host-pair" hidden>Add a player</button>
+      <button class="nav" id="host-stop" hidden>Stop hosting</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+    <p class="hint" id="host-hint">Keep this tab open while hosting. Up to 32 players.</p>
+  </section>
+
+  <section id="s-pair" class="screen" hidden>
+    <h2 id="pair-title">Pair</h2>
+    <div class="pair">
+      <div class="pair-side" id="pair-show">
+        <p class="hint" id="pair-show-label"></p>
+        <canvas id="pair-qr"></canvas>
+        <button class="nav small" id="pair-copy">Copy code</button>
+      </div>
+      <div class="pair-side" id="pair-read">
+        <p class="hint" id="pair-read-label"></p>
+        <video id="pair-video" playsinline muted></video>
+        <button class="nav" id="pair-camera">Scan with camera</button>
+        <input id="pair-paste" class="nav" type="text" placeholder="or paste the code" spellcheck="false" autocomplete="off">
+      </div>
+    </div>
+    <p class="hint" id="pair-status"></p>
+    <div class="buttons">
+      <button class="nav" id="pair-again" hidden>Add another</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+  </section>
+
+  <section id="s-settings" class="screen" hidden>
+    <h2>Settings <select id="settings-slot" class="nav"><option value="1">Player 1</option><option value="2">Player 2</option><option value="3">Player 3</option><option value="4">Player 4</option></select></h2>
+    <div id="settings-root"></div>
+    <label class="row"><span class="label">Menu music</span><input id="music-vol" class="nav" type="range" min="0" max="100" step="5"></label>
+    <div class="buttons"><button class="nav" data-back>Back</button></div>
+  </section>
+</main>
+
+<div id="play" hidden></div>
+<div id="rotate" class="overlay rotate" hidden>
+  <div class="box status"><h2>Rotate to landscape</h2></div>
+</div>
+
+<script src="config.js"></script>
+<script src="shared.js"></script>
+<script src="settings.js"></script>
+<script src="flyby.js"></script>
+<script src="kv6icon.js"></script>
+<script src="levels.js"></script>
+<script src="mapgen/meta.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="lan.js"></script>
+<script src="pair.js"></script>
+<script src="menu.js"></script>
+<script src="lobby.js"></script>
+</body>
+</html>
