@@ -28,7 +28,7 @@ const stub = () => { Element.prototype.requestPointerLock = function () { return
     await tap(box.x + box.width / 2, box.y + box.height / 2);
   }
   ok('two touch players joined', (await page.$$eval('.slot.on', (e) => e.map((x) => x.textContent))).every((t) => t.includes('Touch')) && (await page.$$('.slot.on')).length === 2);
-  await page.selectOption('#facing', 'opposite');
+  ok('two on one touch screen face each other by default', await page.evaluate(() => document.getElementById('facing').value === 'opposite'));
   await page.click('#split-direct');
   await page.fill('#address', address);
   await page.click('#direct-join');
@@ -41,8 +41,12 @@ const stub = () => { Element.prototype.requestPointerLock = function () { return
   }
   ok('both views on the team screen', s.length === 2 && s.every((x) => x && x[6] === 1));
   ok('player 2 faces the other way', await page.evaluate(() => document.querySelectorAll('#play iframe')[1].classList.contains('facing')));
-  // top view: tap its left third twice (team 1, rifle). Bottom view is turned 180 degrees, so its
-  // left third on screen is its own right third: team 2 then shotgun
+  ok('player 2 has the top half (across the device), player 1 the bottom', await page.evaluate(() => {
+    const [a, b] = [...document.querySelectorAll('#play iframe')].map((f) => f.getBoundingClientRect());
+    return b.top === 0 && a.top >= window.innerHeight / 2 - 1 && !document.querySelectorAll('#play iframe')[0].classList.contains('facing');
+  }));
+  // top view (player 2) is turned 180 degrees, so its left third on screen is its own right third:
+  // team 2 then shotgun. Bottom view (player 1): its left third, team 1 then rifle
   await tap(150, 175); await page.waitForTimeout(300); await tap(150, 175);
   await tap(150, 525); await page.waitForTimeout(300); await tap(150, 525);
   for (let t = Date.now(); Date.now() - t < 8000; await page.waitForTimeout(300)) {
@@ -53,14 +57,15 @@ const stub = () => { Element.prototype.requestPointerLock = function () { return
   ok('players on different teams', s[0] && s[1] && s[0][8] !== s[1][8]);
   await page.waitForTimeout(1500);
   const before = await sts();
-  // a swipe in the top view turns only player 1
-  await touches('touchStart', [[700, 150, 1]]);
-  for (let i = 1; i <= 8; i++) { await touches('touchMove', [[700 + i * 15, 150, 1]]); await page.waitForTimeout(30); }
+  // a swipe in the top view turns only player 2
+  // (its right half, where looking is, is the screen's left half: it is turned 180 degrees)
+  await touches('touchStart', [[300, 150, 1]]);
+  for (let i = 1; i <= 8; i++) { await touches('touchMove', [[300 - i * 15, 150, 1]]); await page.waitForTimeout(30); }
   await touches('touchEnd', []);
   await page.waitForTimeout(400);
   const after = await sts();
-  ok('swipe in view 1 turns player 1', after[0][19] !== before[0][19]);
-  ok('... and not player 2', after[1][19] === before[1][19]);
+  ok('a swipe in the top view turns player 2', after[1][19] !== before[1][19]);
+  ok('... and not player 1', after[0][19] === before[0][19]);
   await page.screenshot({ path: `${out}/ts-split.png` });
   await context.close();
 }

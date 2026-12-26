@@ -161,7 +161,7 @@ function leaveSlot(dev) {
 }
 $('split2').value = localStorage.getItem('aos.split2') || 'tb';
 $('split2').onchange = () => localStorage.setItem('aos.split2', $('split2').value);
-$('facing').value = localStorage.getItem('aos.facing') || 'same';
+$('facing').value = localStorage.getItem('aos.facing') || 'opposite';
 $('facing').onchange = () => localStorage.setItem('aos.facing', $('facing').value);
 $('splitsound').value = localStorage.getItem('aos.splitsound') || 'one';
 $('splitsound').onchange = () => localStorage.setItem('aos.splitsound', $('splitsound').value);
@@ -808,7 +808,12 @@ function keepRoomCode(url) {
   const code = typeof LOBBY_UI !== 'undefined' && LOBBY_UI.roomCode?.();
   if (code && !AOS.CFG.app && !window.aosApp) { url.search = ''; url.searchParams.set('join', code); }
 }
+// Head to head on one touch screen (as in ShareDoom): with two players and a touch one among them,
+// the screen splits top and bottom and player 2's view is the top half, turned to face player 1
+// across the device (its touch controls turn with it). "The same way" in Splitscreen turns it off.
+let facingSplit = false;
 function startPlay(addrText, players, lan) {
+  facingSplit = players.length === 2 && players.some((p) => p.device === 'touch') && (localStorage.getItem('aos.facing') || 'opposite') === 'opposite';
   const url = new URL(location.href);
   url.search = lan ? (lan === 'host' || lan === 'paired' ? '' : '?lan=' + encodeURIComponent(lan)) : '?ip=' + encodeURIComponent(addrText);
   keepRoomCode(url);
@@ -832,7 +837,7 @@ function startPlay(addrText, players, lan) {
     f.allow = 'fullscreen; gamepad; autoplay; clipboard-write';
     f.title = `Player ${pl.slot}`;
     if (pl.device === 'pad') f.classList.add('padonly');
-    if (n === 1 && players.length === 2 && (localStorage.getItem('aos.facing') || 'same') === 'opposite') f.classList.add('facing');
+    if (n === 1 && facingSplit) f.classList.add('facing');
     $('play').append(f);
     frames.push({ ...pl, iframe: f });
   });
@@ -847,7 +852,8 @@ function layout() {
   const rects = [];
   if (n === 1) rects.push([0, 0, W, H]);
   else if (n === 2) {
-    if ((localStorage.getItem('aos.split2') || 'tb') === 'lr') rects.push([0, 0, W / 2, H], [W / 2, 0, W / 2, H]);
+    if (facingSplit) rects.push([0, H / 2, W, H / 2], [0, 0, W, H / 2]);
+    else if ((localStorage.getItem('aos.split2') || 'tb') === 'lr') rects.push([0, 0, W / 2, H], [W / 2, 0, W / 2, H]);
     else rects.push([0, 0, W, H / 2], [0, H / 2, W, H / 2]);
   } else if (n === 3) rects.push([0, 0, W, H / 2], [0, H / 2, W / 2, H / 2], [W / 2, H / 2, W / 2, H / 2]);
   else rects.push([0, 0, W / 2, H / 2], [W / 2, 0, W / 2, H / 2], [0, H / 2, W / 2, H / 2], [W / 2, H / 2, W / 2, H / 2]);
