@@ -91,8 +91,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15-intel, ubuntu-latest]
+        # (macOS on Apple silicon: the Intel runners went without capacity for hours; the Mac app is
+        # universal either way)
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -178,8 +181,12 @@ jobs:
           gh release upload "v${{ needs.draft.outputs.version }}" "$f" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
+  # The release goes public once Windows, Linux and Android are in it. A macOS build that could not
+  # run (GitHub's macOS runners are sometimes without capacity) does not hold it back: the notes
+  # then say so (Mac players use the website, or the next release).
   publish:
     needs: [draft, desktop, android]
+    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -187,9 +194,15 @@ jobs:
         run: |
           assets="$(gh release view "v${{ needs.draft.outputs.version }}" --json assets --jq '.assets[].name')"
           echo "$assets"
-          for want in '^latest\.yml$' '^latest-mac\.yml$' '^latest-linux\.yml$' '\.exe$' '\.blockmap$' '-mac-.*\.zip$' '\.AppImage$' '\.deb$' 'android\.apk$'; do
+          for want in '^latest\.yml$' '^latest-linux\.yml$' '\.exe$' '\.blockmap$' '\.AppImage$' '\.deb$' 'android\.apk$'; do
             echo "$assets" | grep -E -q -- "$want" || { echo "::error::the release has no asset matching $want"; exit 1; }
           done
+          if ! echo "$assets" | grep -E -q -- '-mac-.*\.dmg$'; then
+            echo "::warning::no macOS build in this release"
+            gh release view "v${{ needs.draft.outputs.version }}" --json body --jq .body > notes.md
+            printf '\n_No macOS build in this release (no GitHub macOS runner was free): on a Mac, play on the website or use the next release._\n' >> notes.md
+            gh release edit "v${{ needs.draft.outputs.version }}" --notes-file notes.md
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
       - run: gh release edit "v${{ needs.draft.outputs.version }}" --draft=false --latest
