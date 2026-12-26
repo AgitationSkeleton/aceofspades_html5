@@ -35,6 +35,12 @@ struct glx_displaylist {
 	size_t buffer_size;
 	bool has_normal;
 	bool has_color;
+#ifdef __EMSCRIPTEN__
+	void* client_vertex;
+	void* client_color;
+	void* client_normal;
+	size_t client_alloc_size;
+#endif
 };
 
 enum {

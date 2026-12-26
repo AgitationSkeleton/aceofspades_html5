@@ -179,6 +179,36 @@ Start the client e.g. with the following inside the `build/BetterSpades/` direct
 
 Compilated binary should use [Metal API](https://en.wikipedia.org/wiki/Metal_(API)) on Apple Silicon.
 
+#### WebAssembly (Emscripten)
+
+The native C client can be compiled to WebAssembly using [Emscripten](https://emscripten.org/). This runs BetterSpades directly in the browser with no plugins.
+
+Install the Emscripten SDK (emsdk), then configure and build:
+
+```bash
+cd BetterSpades
+mkdir build-wasm && cd build-wasm
+cmake -DCMAKE_TOOLCHAIN_FILE=<emsdk>/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake ..
+cmake --build . --target client
+```
+
+Serve the output with any HTTP server and open `client.html`:
+
+```bash
+cd BetterSpades/build-wasm/BetterSpades
+python3 -m http.server 8000
+# Open http://localhost:8000/client.html
+```
+
+The WASM build connects to servers via WebSocket. Use [piqueserver](https://github.com/rs-v/piqueserver) with WebSocket support enabled (port 32888) as the game server.
+
+**Key Emscripten adaptations:**
+- Uses `LEGACY_GL_EMULATION` and `GL_TRIANGLES` (WebGL does not support `GL_QUADS`)
+- Single-threaded chunk building (no worker threads in WASM)
+- Client-side vertex arrays instead of VBOs
+- WebSocket networking via a custom JS library (`library_websocket.js`)
+- Resources are preloaded into the virtual filesystem
+
 ## Gallery
 
 | <img src="/docs/pic01.png" width="250px"><br />*quite old* | <img src="/docs/pic02.png" width="250px"><br />hiesville | <img src="/docs/pic03.png" width="250px"> |

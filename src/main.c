@@ -21,6 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "lodepng/lodepng.h"
 #include "common.h"
@@ -577,7 +580,7 @@ void keys(struct window_instance* window, int key, int scancode, int action, int
 	if(action == WINDOW_RELEASE && !config_key(key)->toggle)
 		window_pressed_keys[key] = 0;
 
-#ifdef USE_GLFW
+#if defined(USE_GLFW) && !defined(__EMSCRIPTEN__)
 	if(key == WINDOW_KEY_FULLSCREEN && action == WINDOW_PRESS) { // switch between fullscreen
 		const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
 		if(!settings.fullscreen) {
@@ -674,10 +677,66 @@ void on_error(int i, const char* s) {
 	getchar();
 }
 
+static double last_frame_start = 0.0F;
+static double physics_time_fixed = 0.0F;
+static double physics_time_fast = 0.0F;
+
+#define PHYSICS_STEP_TIME (1.0 / 60.0)
+
+static void main_loop_iteration(void) {
+	double dt = window_time() - last_frame_start;
+	last_frame_start = window_time();
+
+	if(hud_active->render_world) {
+		physics_time_fast += dt;
+		physics_time_fixed += dt;
+
+		while(physics_time_fixed >= PHYSICS_STEP_TIME) {
+			physics_time_fixed -= PHYSICS_STEP_TIME;
+			player_update(PHYSICS_STEP_TIME, 1);
+			grenade_update(PHYSICS_STEP_TIME);
+		}
+
+		double step = fmin(dt, PHYSICS_STEP_TIME);
+		while(step > 0 && physics_time_fast >= step) {
+			physics_time_fast -= step;
+			player_update(step, 0);
+			camera_update(step);
+			tracer_update(step);
+			particle_update(step);
+			map_collapsing_update(step);
+		}
+	}
+
+	display();
+
+	sound_update();
+	network_update();
+	window_update();
+
+	rpc_update();
+
+#ifndef __EMSCRIPTEN__
+	if(settings.vsync > 1 && (window_time() - last_frame_start) < (1.0 / settings.vsync)) {
+		double sleep_s = 1.0 / settings.vsync - (window_time() - last_frame_start);
+		struct timespec ts;
+		ts.tv_sec = (int)sleep_s;
+		ts.tv_nsec = (sleep_s - ts.tv_sec) * 1000000000.0;
+		nanosleep(&ts, NULL);
+	}
+#endif
+
+	fps = 1.0F / dt;
+}
+
 int main(int argc, char** argv) {
 	settings.opengl14 = 1;
 	settings.color_correction = 0;
+#ifdef __EMSCRIPTEN__
+	settings.multisamples = 4;
+#else
 	settings.multisamples = 0;
+#endif
 	settings.shadow_entities = 0;
 	settings.ambient_occlusion = 0;
 	settings.render_distance = 128.0F;
@@ -710,7 +769,11 @@ int main(int argc, char** argv) {
 		file_dir_create("vxl");
 #endif
 
+#ifdef __EMSCRIPTEN__
+	log_set_level(LOG_WARN);
+#else
 	log_set_level(LOG_INFO);
+#endif
 
 	time_t t = time(NULL);
 	char buf[32];
@@ -725,7 +788,7 @@ int main(int argc, char** argv) {
 
 	window_init();
 
-#ifndef OPENGL_ES
+#if !defined(OPENGL_ES) && !defined(__EMSCRIPTEN__)
 	if(glewInit())
 		log_error("Could not load extended OpenGL functions!");
 #endif
@@ -766,54 +829,12 @@ int main(int argc, char** argv) {
 		}
 	}
 
-	double last_frame_start = 0.0F;
-	double physics_time_fixed = 0.0F;
-	double physics_time_fast = 0.0F;
-
+#ifdef __EMSCRIPTEN__
+	last_frame_start = window_time();
+	emscripten_set_main_loop(main_loop_iteration, 0, 1);
+#else
 	while(!window_closed()) {
-		double dt = window_time() - last_frame_start;
-		last_frame_start = window_time();
-
-		if(hud_active->render_world) {
-			physics_time_fast += dt;
-			physics_time_fixed += dt;
-
-// these run at exactly ~60fps
-#define PHYSICS_STEP_TIME (1.0 / 60.0)
-			while(physics_time_fixed >= PHYSICS_STEP_TIME) {
-				physics_time_fixed -= PHYSICS_STEP_TIME;
-				player_update(PHYSICS_STEP_TIME, 1); // just physics tick
-				grenade_update(PHYSICS_STEP_TIME);
-			}
-
-			// these run at min. ~60fps but as fast as possible
-			double step = fmin(dt, PHYSICS_STEP_TIME);
-			while(step > 0 && physics_time_fast >= step) {
-				physics_time_fast -= step;
-				player_update(step, 0); // smooth orientation update
-				camera_update(step);
-				tracer_update(step);
-				particle_update(step);
-				map_collapsing_update(step);
-			}
-		}
-
-		display();
-
-		sound_update();
-		network_update();
-		window_update();
-
-		rpc_update();
-
-		if(settings.vsync > 1 && (window_time() - last_frame_start) < (1.0 / settings.vsync)) {
-			double sleep_s = 1.0 / settings.vsync - (window_time() - last_frame_start);
-			struct timespec ts;
-			ts.tv_sec = (int)sleep_s;
-			ts.tv_nsec = (sleep_s - ts.tv_sec) * 1000000000.0;
-			nanosleep(&ts, NULL);
-		}
-
-		fps = 1.0F / dt;
+		main_loop_iteration();
 	}
+#endif
 }

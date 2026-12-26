@@ -20,7 +20,15 @@
 #ifndef COMMON_H
 #define COMMON_H
 
-#ifndef OPENGL_ES
+#ifdef __EMSCRIPTEN__
+#include <GLES/gl.h>
+#include <GLES2/gl2.h>
+#include <emscripten.h>
+#define glColor3f(r, g, b) glColor4f(r, g, b, 1.0F)
+#define glColor3ub(r, g, b) glColor4ub(r, g, b, 255)
+#define glDepthRange(a, b) glDepthRangef(a, b)
+#define glClearDepth(a) glClearDepthf(a)
+#elif !defined(OPENGL_ES)
 #define GLEW_STATIC
 #include <GL/glew.h>
 #else
@@ -50,7 +58,7 @@
 #define OS_WINDOWS
 #endif
 
-#ifdef __linux__
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #define OS_LINUX
 #include <sys/sysinfo.h>
 #endif

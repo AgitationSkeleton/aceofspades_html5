@@ -30,8 +30,8 @@
 
 #define FONT_BAKE_START 31
 
-static short* font_vertex_buffer;
-static short* font_coords_buffer;
+static float* font_vertex_buffer;
+static float* font_coords_buffer;
 static enum font_type font_current_type = FONT_FIXEDSYS;
 
 static void* font_data_fixedsys;
@@ -51,9 +51,9 @@ struct font_backed_data {
 };
 
 void font_init() {
-	font_vertex_buffer = malloc(512 * 8 * sizeof(short));
+	font_vertex_buffer = malloc(512 * 8 * sizeof(float));
 	CHECK_ALLOCATION_ERROR(font_vertex_buffer)
-	font_coords_buffer = malloc(512 * 8 * sizeof(short));
+	font_coords_buffer = malloc(512 * 8 * sizeof(float));
 	CHECK_ALLOCATION_ERROR(font_coords_buffer)
 
 	font_data_fixedsys = file_load("fonts/Fixedsys.ttf");
@@ -117,7 +117,23 @@ static struct font_backed_data* font_find(float h) {
 
 	glGenTextures(1, &f.texture_id);
 	glBindTexture(GL_TEXTURE_2D, f.texture_id);
+#ifdef __EMSCRIPTEN__
+	/* Convert single-channel alpha to RGBA for WebGL compatibility */
+	{
+		unsigned char* rgba = malloc(f.w * f.h * 4);
+		CHECK_ALLOCATION_ERROR(rgba)
+		for(int i = 0; i < f.w * f.h; i++) {
+			rgba[i * 4 + 0] = 255; /* R */
+			rgba[i * 4 + 1] = 255; /* G */
+			rgba[i * 4 + 2] = 255; /* B */
+			rgba[i * 4 + 3] = ((unsigned char*)temp_bitmap)[i]; /* A */
+		}
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, f.w, f.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+		free(rgba);
+	}
+#else
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, f.w, f.h, 0, GL_ALPHA, GL_UNSIGNED_BYTE, temp_bitmap);
+#endif
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glBindTexture(GL_TEXTURE_2D, 0);
 
@@ -182,19 +198,19 @@ void font_render(float x, float y, float h, char* text) {
 		if(*text >= FONT_BAKE_START) {
 			stbtt_aligned_quad q;
 			stbtt_GetBakedQuad(font->cdata, font->w, font->h, *text - FONT_BAKE_START, &x2, &y2, &q, 1);
-			font_coords_buffer[k + 0] = q.s0 * 8192.0F;
-			font_coords_buffer[k + 1] = q.t1 * 8192.0F;
-			font_coords_buffer[k + 2] = q.s1 * 8192.0F;
-			font_coords_buffer[k + 3] = q.t1 * 8192.0F;
-			font_coords_buffer[k + 4] = q.s1 * 8192.0F;
-			font_coords_buffer[k + 5] = q.t0 * 8192.0F;
+			font_coords_buffer[k + 0] = q.s0;
+			font_coords_buffer[k + 1] = q.t1;
+			font_coords_buffer[k + 2] = q.s1;
+			font_coords_buffer[k + 3] = q.t1;
+			font_coords_buffer[k + 4] = q.s1;
+			font_coords_buffer[k + 5] = q.t0;
 
-			font_coords_buffer[k + 6] = q.s0 * 8192.0F;
-			font_coords_buffer[k + 7] = q.t1 * 8192.0F;
-			font_coords_buffer[k + 8] = q.s1 * 8192.0F;
-			font_coords_buffer[k + 9] = q.t0 * 8192.0F;
-			font_coords_buffer[k + 10] = q.s0 * 8192.0F;
-			font_coords_buffer[k + 11] = q.t0 * 8192.0F;
+			font_coords_buffer[k + 6] = q.s0;
+			font_coords_buffer[k + 7] = q.t1;
+			font_coords_buffer[k + 8] = q.s1;
+			font_coords_buffer[k + 9] = q.t0;
+			font_coords_buffer[k + 10] = q.s0;
+			font_coords_buffer[k + 11] = q.t0;
 
 			font_vertex_buffer[k + 0] = q.x0;
 			font_vertex_buffer[k + 1] = -q.y1 + y;
@@ -215,11 +231,6 @@ void font_render(float x, float y, float h, char* text) {
 		text++;
 	}
 
-	glMatrixMode(GL_TEXTURE);
-	glLoadIdentity();
-	glScalef(1.0F / 8192.0F, 1.0F / 8192.0F, 1.0F);
-	glMatrixMode(GL_MODELVIEW);
-
 	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, font->texture_id);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -231,8 +242,8 @@ void font_render(float x, float y, float h, char* text) {
 
 	glEnableClientState(GL_VERTEX_ARRAY);
 	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	glVertexPointer(2, GL_SHORT, 0, font_vertex_buffer);
-	glTexCoordPointer(2, GL_SHORT, 0, font_coords_buffer);
+	glVertexPointer(2, GL_FLOAT, 0, font_vertex_buffer);
+	glTexCoordPointer(2, GL_FLOAT, 0, font_coords_buffer);
 	glDrawArrays(GL_TRIANGLES, 0, k / 2);
 	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	glDisableClientState(GL_VERTEX_ARRAY);
@@ -240,10 +251,6 @@ void font_render(float x, float y, float h, char* text) {
 	glDisable(GL_BLEND);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glDisable(GL_TEXTURE_2D);
-
-	glMatrixMode(GL_TEXTURE);
-	glLoadIdentity();
-	glMatrixMode(GL_MODELVIEW);
 }
 
 void font_centered(float x, float y, float h, char* text) {

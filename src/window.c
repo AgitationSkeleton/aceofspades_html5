@@ -35,6 +35,10 @@
 #include <unistd.h>
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #ifdef OS_HAIKU
 #include <kernel/OS.h>
 #endif
@@ -151,11 +155,18 @@ int window_key_down(int key) {
 }
 
 void window_mousemode(int mode) {
+#ifdef __EMSCRIPTEN__
+	/* On Emscripten, always set the mode - GLFW state may be inconsistent
+	   with actual pointer lock state */
+	glfwSetInputMode(hud_window->impl, GLFW_CURSOR,
+					 mode == WINDOW_CURSOR_ENABLED ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+#else
 	int s = glfwGetInputMode(hud_window->impl, GLFW_CURSOR);
 	if((s == GLFW_CURSOR_DISABLED && mode == WINDOW_CURSOR_ENABLED)
 	   || (s == GLFW_CURSOR_NORMAL && mode == WINDOW_CURSOR_DISABLED))
 		glfwSetInputMode(hud_window->impl, GLFW_CURSOR,
 						 mode == WINDOW_CURSOR_ENABLED ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+#endif
 }
 
 void window_mouseloc(double* x, double* y) {
@@ -180,6 +191,13 @@ void window_init() {
 	static struct window_instance i;
 	hud_window = &i;
 
+	glfwSetErrorCallback(window_impl_error);
+
+	if(!glfwInit()) {
+		log_fatal("GLFW3 init failed");
+		exit(1);
+	}
+
 	glfwWindowHint(GLFW_VISIBLE, 0);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 1);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
@@ -187,13 +205,6 @@ void window_init() {
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
 	glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
 #endif
-
-	glfwSetErrorCallback(window_impl_error);
-
-	if(!glfwInit()) {
-		log_fatal("GLFW3 init failed");
-		exit(1);
-	}
 
 	glfwSetJoystickCallback(window_impl_joystick);
 
@@ -217,9 +228,11 @@ void window_init() {
 		exit(1);
 	}
 
+#ifndef __EMSCRIPTEN__
 	const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
 	glfwSetWindowPos(hud_window->impl, (mode->width - settings.window_width) / 2.0F,
 					 (mode->height - settings.window_height) / 2.0F);
+#endif
 	glfwShowWindow(hud_window->impl);
 
 	glfwMakeContextCurrent(hud_window->impl);
@@ -244,6 +257,7 @@ void window_fromsettings() {
 	if(settings.vsync > 1)
 		window_swapping(0);
 
+#ifndef __EMSCRIPTEN__
 	const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
 	if(settings.fullscreen)
 		glfwSetWindowMonitor(hud_window->impl, glfwGetPrimaryMonitor(), 0, 0, settings.window_width,
@@ -252,6 +266,7 @@ void window_fromsettings() {
 		glfwSetWindowMonitor(hud_window->impl, NULL, (mode->width - settings.window_width) / 2,
 							 (mode->height - settings.window_height) / 2, settings.window_width, settings.window_height,
 							 0);
+#endif
 }
 
 void window_deinit() {
@@ -592,7 +607,9 @@ void window_title(char* suffix) {
 #endif
 
 int window_cpucores() {
-#ifdef OS_LINUX
+#ifdef __EMSCRIPTEN__
+	return 1;
+#elif defined(OS_LINUX)
 #ifdef USE_TOUCH
 	return sysconf(_SC_NPROCESSORS_CONF);
 #else

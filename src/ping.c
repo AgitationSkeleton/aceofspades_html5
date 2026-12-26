@@ -17,6 +17,21 @@
 	along with BetterSpades.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#ifdef __EMSCRIPTEN__
+/* Emscripten: stub out ping (no UDP sockets, no pthreads for ping) */
+#include <string.h>
+#include "ping.h"
+#include "common.h"
+#include "hashtable.h"
+
+void ping_check(HashTable* pings, char* addr, int port, char* aos) { }
+void ping_start(HashTable* pings, void (*result)(void*, float, char*)) { }
+void ping_stop(void) { }
+void ping_init(void) { }
+void ping_deinit(void) { }
+
+#else /* !__EMSCRIPTEN__ */
+
 #include <enet/enet.h>
 #include <pthread.h>
 #include <math.h>
@@ -265,3 +280,5 @@ void ping_deinit() {
 	channel_put(&ping_queue, &(struct ping_task) {.quit = true});
 	channel_put(&ping_lan_queue, &(struct ping_task) {.quit = true});
 }
+
+#endif /* __EMSCRIPTEN__ */

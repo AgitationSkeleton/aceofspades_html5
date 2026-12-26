@@ -3,8 +3,9 @@ Thumbs.db
 Desktop.ini
 /nongithub
 /dist
-/src/*/
 /build/*/
+/build-wasm/
+/cache/
 *.lib
 *.a
 *.o
@@ -12,5 +13,4 @@ Desktop.ini
 *.exe
 *.zip
 *.kv6
-*.lib
 *.dll

@@ -1,8 +1,10 @@
 include(FetchContent)
 
+set(GIT_PROXY "https://gh-proxy.org/" CACHE STRING "Git proxy prefix for FetchContent")
+
 FetchContent_Declare(
 	cglm
-	GIT_REPOSITORY	https://github.com/recp/cglm
+	GIT_REPOSITORY	${GIT_PROXY}https://github.com/recp/cglm
 	GIT_TAG			v0.8.5
 )
 
@@ -12,11 +14,20 @@ FetchContent_MakeAvailable(cglm)
 
 FetchContent_Declare(
 	vxl
-	GIT_REPOSITORY	https://github.com/xtreme8000/libvxl
+	GIT_REPOSITORY	${GIT_PROXY}https://github.com/xtreme8000/libvxl
 	GIT_TAG			origin/master
 )
 
 FetchContent_MakeAvailable(vxl)
+
+if(EMSCRIPTEN)
+	FetchContent_Declare(
+		deflate_proj
+		GIT_REPOSITORY	${GIT_PROXY}https://github.com/ebiggers/libdeflate
+		GIT_TAG			v1.18
+	)
+	FetchContent_MakeAvailable(deflate_proj)
+endif()
 
 macro(download_file_if_it_doesnt_exist filename url)
 	if (NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${filename})
@@ -33,6 +44,45 @@ macro(download_file_if_it_doesnt_exist filename url)
 	endif()
 endmacro(download_file_if_it_doesnt_exist)
 
+macro(download_optional_file filename url)
+	if (NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${filename})
+		message(STATUS "Downloading ${filename} (optional)")
+		file(DOWNLOAD ${url} ${CMAKE_CURRENT_SOURCE_DIR}/${filename} STATUS stat)
+		list(GET stat 0 success)
+		list(GET stat 1 error)
+		if (NOT ${success})
+			message(STATUS "Downloaded ${filename} successfully")
+		else()
+			file(REMOVE ${CMAKE_CURRENT_SOURCE_DIR}/${filename})
+			message(WARNING "Failed to download ${filename} (${error}), continuing without it")
+		endif()
+	endif()
+endmacro(download_optional_file)
+
+macro(download_optional_file_with_fallback filename url fallback_url)
+	if (NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${filename})
+		message(STATUS "Downloading ${filename} (optional)")
+		file(DOWNLOAD ${url} ${CMAKE_CURRENT_SOURCE_DIR}/${filename} STATUS stat)
+		list(GET stat 0 success)
+		list(GET stat 1 error)
+		if (NOT ${success})
+			message(STATUS "Downloaded ${filename} successfully")
+		else()
+			file(REMOVE ${CMAKE_CURRENT_SOURCE_DIR}/${filename})
+			message(WARNING "Primary download failed for ${filename}, trying fallback...")
+			file(DOWNLOAD ${fallback_url} ${CMAKE_CURRENT_SOURCE_DIR}/${filename} STATUS stat2)
+			list(GET stat2 0 success2)
+			list(GET stat2 1 error2)
+			if (NOT ${success2})
+				message(STATUS "Downloaded ${filename} from fallback")
+			else()
+				file(REMOVE ${CMAKE_CURRENT_SOURCE_DIR}/${filename})
+				message(WARNING "Failed to download ${filename} from all sources, continuing without it")
+			endif()
+		endif()
+	endif()
+endmacro(download_optional_file_with_fallback)
+
 download_file_if_it_doesnt_exist(ini.c https://raw.githubusercontent.com/benhoyt/inih/master/ini.c)
 download_file_if_it_doesnt_exist(ini.h https://raw.githubusercontent.com/benhoyt/inih/master/ini.h)
 download_file_if_it_doesnt_exist(lodepng/lodepng.c https://raw.githubusercontent.com/lvandeve/lodepng/master/lodepng.cpp)
@@ -47,7 +97,7 @@ download_file_if_it_doesnt_exist(log.c https://raw.githubusercontent.com/xtreme8
 download_file_if_it_doesnt_exist(hashtable.c https://raw.githubusercontent.com/goldsborough/hashtable/master/hashtable.c)
 download_file_if_it_doesnt_exist(hashtable.h https://raw.githubusercontent.com/goldsborough/hashtable/master/hashtable.h)
 download_file_if_it_doesnt_exist(../deps/libdeflate.h https://raw.githubusercontent.com/ebiggers/libdeflate/master/libdeflate.h)
-download_file_if_it_doesnt_exist(../bsresources.zip http://aos.party/bsresources.zip)
+download_optional_file_with_fallback(../bsresources.zip https://aos.party/bsresources.zip https://github.com/rs-v/WebSpades/releases/download/v1.0/bsresources.zip)
 download_file_if_it_doesnt_exist(microui.c https://raw.githubusercontent.com/rxi/microui/master/src/microui.c)
 download_file_if_it_doesnt_exist(microui.h https://raw.githubusercontent.com/rxi/microui/master/src/microui.h)
 
@@ -89,7 +139,11 @@ list(APPEND CLIENT_SOURCES tesselator.c)
 list(APPEND CLIENT_SOURCES microui.c)
 list(APPEND CLIENT_SOURCES channel.c)
 list(APPEND CLIENT_SOURCES entitysystem.c)
-list(APPEND CLIENT_SOURCES ${BetterSpades_SOURCE_DIR}/resources/icon.rc)
+if(NOT EMSCRIPTEN)
+    list(APPEND CLIENT_SOURCES ${BetterSpades_SOURCE_DIR}/resources/icon.rc)
+else()
+    list(APPEND CLIENT_SOURCES emscripten_stubs.c)
+endif()
 
 add_executable(client ${CLIENT_SOURCES})
 
@@ -107,14 +161,16 @@ execute_process(
   OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 
-include(CheckIPOSupported)
-check_ipo_supported(RESULT lto_supported OUTPUT error)
+if(NOT EMSCRIPTEN)
+	include(CheckIPOSupported)
+	check_ipo_supported(RESULT lto_supported OUTPUT error)
 
-if(lto_supported)
-	message(STATUS "IPO / LTO enabled")
-	set_property(TARGET client PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-else()
-	message(STATUS "IPO / LTO not supported: <${error}>")
+	if(lto_supported)
+		message(STATUS "IPO / LTO enabled")
+		set_property(TARGET client PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+	else()
+		message(STATUS "IPO / LTO not supported: <${error}>")
+	endif()
 endif()
 
 target_compile_definitions(client PRIVATE GIT_COMMIT_HASH="${GIT_COMMIT_HASH}")
@@ -143,60 +199,103 @@ set_target_properties(
 set(CMAKE_PREFIX_PATH  ${CMAKE_PREFIX_PATH} ${BetterSpades_SOURCE_DIR}/deps)
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${BetterSpades_SOURCE_DIR}/cmake/Modules)
 set(OpenGL_GL_PREFERENCE LEGACY)
-if(ENABLE_GLFW)
-	find_package(glfw3 REQUIRED)
-	target_link_libraries(client glfw3::glfw3)
-	target_compile_definitions(client PRIVATE USE_GLFW)
-endif()
-if(ENABLE_SDL)
-	find_package(SDL2 REQUIRED)
-	target_link_libraries(client ${SDL2_LIBRARIES})
-	target_compile_definitions(client PRIVATE USE_SDL)
-endif()
-if(ENABLE_SOUND)
-	find_package(OpenAL REQUIRED)
-	target_link_libraries(client ${OPENAL_LIBRARY})
-	target_compile_definitions(client PRIVATE USE_SOUND)
-endif()
-find_package(enet REQUIRED)
-find_package(deflate REQUIRED)
-find_package(Threads REQUIRED)
-if(NOT ENABLE_OPENGLES)
-	find_package(OpenGL REQUIRED)
-	find_package(GLEW REQUIRED)
-	target_link_libraries(client GLEW::GLEW)
+
+if(EMSCRIPTEN)
+	# Emscripten build: use built-in GLFW, OpenAL, GL ES
+	target_compile_definitions(client PRIVATE USE_GLFW OPENGL_ES USE_SOUND LIBDEFLATE_STATIC)
+	target_compile_options(client PRIVATE -sUSE_GLFW=3 -sUSE_WEBGL2=1 -sLEGACY_GL_EMULATION=1 -sGL_UNSAFE_OPTS=0)
+	target_link_options(client PRIVATE
+		-sUSE_GLFW=3
+		-sUSE_WEBGL2=1
+		-sLEGACY_GL_EMULATION=1
+		-sGL_UNSAFE_OPTS=0
+		-sALLOW_MEMORY_GROWTH=1
+		-sINITIAL_MEMORY=134217728
+		-sMAXIMUM_MEMORY=1073741824
+		-sFORCE_FILESYSTEM=1
+		-sFETCH=1
+		-sASYNCIFY=1
+		--shell-file ${BetterSpades_SOURCE_DIR}/shell.html
+		--preload-file ${BetterSpades_SOURCE_DIR}/resources@/
+		--js-library ${BetterSpades_SOURCE_DIR}/src/library_websocket.js
+		-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap']
+		-lidbfs.js
+	)
+	target_link_libraries(client libdeflate_static cglm vxl)
+	target_include_directories(client PRIVATE ${BetterSpades_SOURCE_DIR}/deps)
+	set_target_properties(client PROPERTIES
+		RUNTIME_OUTPUT_DIRECTORY ${BetterSpades_SOURCE_DIR}/build-wasm/BetterSpades
+		SUFFIX ".html"
+	)
+	# Extract bsresources for Emscripten preload
+	if(EXISTS ${BetterSpades_SOURCE_DIR}/bsresources.zip)
+		add_custom_command(
+			TARGET client
+			PRE_BUILD
+			COMMENT "Extracting additional third-party assets for WASM..."
+			WORKING_DIRECTORY ${BetterSpades_SOURCE_DIR}/resources
+			COMMAND ${CMAKE_COMMAND} -E tar xzf ${BetterSpades_SOURCE_DIR}/bsresources.zip
+		)
+	endif()
 else()
-	find_package(OpenGL REQUIRED COMPONENTS EGL)
-	target_link_libraries(client OpenGL::EGL)
-	target_compile_definitions(client PRIVATE OPENGL_ES)
+	# Native build
+	if(ENABLE_GLFW)
+		find_package(glfw3 REQUIRED)
+		target_link_libraries(client glfw3::glfw3)
+		target_compile_definitions(client PRIVATE USE_GLFW)
+	endif()
+	if(ENABLE_SDL)
+		find_package(SDL2 REQUIRED)
+		target_link_libraries(client ${SDL2_LIBRARIES})
+		target_compile_definitions(client PRIVATE USE_SDL)
+	endif()
+	if(ENABLE_SOUND)
+		find_package(OpenAL REQUIRED)
+		target_link_libraries(client ${OPENAL_LIBRARY})
+		target_compile_definitions(client PRIVATE USE_SOUND)
+	endif()
+	find_package(enet REQUIRED)
+	find_package(deflate REQUIRED)
+	find_package(Threads REQUIRED)
+	if(NOT ENABLE_OPENGLES)
+		find_package(OpenGL REQUIRED)
+		find_package(GLEW REQUIRED)
+		target_link_libraries(client GLEW::GLEW)
+	else()
+		find_package(OpenGL REQUIRED COMPONENTS EGL)
+		target_link_libraries(client OpenGL::EGL)
+		target_compile_definitions(client PRIVATE OPENGL_ES)
+	endif()
+	if(ENABLE_RPC)
+		target_link_libraries(client discord-rpc stdc++)
+		target_compile_definitions(client PRIVATE USE_RPC DISCORD_DISABLE_IO_THREAD)
+	endif()
+
+	if(WIN32)
+		target_compile_definitions(client PRIVATE LIBDEFLATE_STATIC)
+	endif()
+
+	target_link_libraries(client ${CMAKE_THREAD_LIBS_INIT} ${OPENGL_LIBRARIES} enet::enet deflate::deflate m cglm vxl)
+	target_include_directories(client PRIVATE ${OPENAL_INCLUDE_DIRS} ${OPENGL_INCLUDE_DIR} ${OPENGL_EGL_INCLUDE_DIRS})
 endif()
-if(ENABLE_RPC)
-	target_link_libraries(client discord-rpc stdc++)
-	target_compile_definitions(client PRIVATE USE_RPC DISCORD_DISABLE_IO_THREAD)
+
+if(NOT EMSCRIPTEN)
+	add_custom_command(
+		TARGET client
+		POST_BUILD
+		COMMENT "Copying resources..."
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${BetterSpades_SOURCE_DIR}/resources ${BetterSpades_SOURCE_DIR}/build/BetterSpades
+	)
+
+	add_custom_command(
+		TARGET client
+		POST_BUILD
+		COMMENT "Extracting additional third-party assets..."
+		DEPENDS ${BetterSpades_SOURCE_DIR}/bsresources.zip
+		WORKING_DIRECTORY ${BetterSpades_SOURCE_DIR}/build/BetterSpades
+		COMMAND ${CMAKE_COMMAND} -E tar xzf ${BetterSpades_SOURCE_DIR}/bsresources.zip
+	)
 endif()
-
-if(WIN32)
-	target_compile_definitions(client PRIVATE LIBDEFLATE_STATIC)
-endif()
-
-target_link_libraries(client ${CMAKE_THREAD_LIBS_INIT} ${OPENGL_LIBRARIES} enet::enet deflate::deflate m cglm vxl)
-target_include_directories(client PRIVATE ${OPENAL_INCLUDE_DIRS} ${OPENGL_INCLUDE_DIR} ${OPENGL_EGL_INCLUDE_DIRS})
-
-add_custom_command(
-	TARGET client
-	POST_BUILD
-	COMMENT "Copying resources..."
-	COMMAND ${CMAKE_COMMAND} -E copy_directory ${BetterSpades_SOURCE_DIR}/resources ${BetterSpades_SOURCE_DIR}/build/BetterSpades
-)
-
-add_custom_command(
-	TARGET client
-	POST_BUILD
-	COMMENT "Extracting additional third-party assets..."
-	DEPENDS ${BetterSpades_SOURCE_DIR}/bsresources.zip
-	WORKING_DIRECTORY ${BetterSpades_SOURCE_DIR}/build/BetterSpades
-	COMMAND ${CMAKE_COMMAND} -E tar xzf ${BetterSpades_SOURCE_DIR}/bsresources.zip
-)
 
 install(
 	TARGETS client

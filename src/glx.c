@@ -18,6 +18,7 @@
 */
 
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 
 #include "common.h"
@@ -81,6 +82,13 @@ void glx_displaylist_create(struct glx_displaylist* x, bool has_color, bool has_
 	x->has_color = has_color;
 	x->has_normal = has_normal;
 
+#ifdef __EMSCRIPTEN__
+	x->client_vertex = NULL;
+	x->client_color = NULL;
+	x->client_normal = NULL;
+	x->client_alloc_size = 0;
+#endif
+
 #ifndef OPENGL_ES
 	if(!glx_version || settings.force_displaylist) {
 		x->legacy = glGenLists(1);
@@ -94,6 +102,15 @@ void glx_displaylist_create(struct glx_displaylist* x, bool has_color, bool has_
 }
 
 void glx_displaylist_destroy(struct glx_displaylist* x) {
+#ifdef __EMSCRIPTEN__
+	if(x->client_vertex) {
+		free(x->client_vertex);
+		x->client_vertex = NULL;
+		x->client_color = NULL;
+		x->client_normal = NULL;
+		x->client_alloc_size = 0;
+	}
+#endif
 #ifndef OPENGL_ES
 	if(!glx_version || settings.force_displaylist) {
 		glDeleteLists(x->legacy, 1);
@@ -109,6 +126,33 @@ void glx_displaylist_update(struct glx_displaylist* x, size_t size, int type, vo
 	int grow_buffer = size > x->buffer_size;
 	x->buffer_size = max(x->buffer_size, size);
 	x->size = size;
+
+#ifdef __EMSCRIPTEN__
+	/* Copy data into owned buffers so they survive tesselator_free */
+	{
+		size_t lv = ((type == GLX_DISPLAYLIST_NORMAL) ? sizeof(GLshort) : sizeof(GLfloat)) * 3;
+		size_t lc = x->has_color ? (sizeof(GLubyte) * 4) : 0;
+		size_t ln = x->has_normal ? (sizeof(GLbyte) * 3) : 0;
+		size_t total = size * (lv + lc + ln);
+
+		if(total > x->client_alloc_size) {
+			x->client_alloc_size = total;
+			x->client_vertex = realloc(x->client_vertex, total);
+		}
+
+		memcpy(x->client_vertex, vertex, size * lv);
+		if(x->has_color && color)
+			memcpy((char*)x->client_vertex + size * lv, color, size * lc);
+		if(x->has_normal && normal)
+			memcpy((char*)x->client_vertex + size * (lv + lc), normal, size * ln);
+
+		if(x->has_color)
+			x->client_color = (char*)x->client_vertex + size * lv;
+		if(x->has_normal)
+			x->client_normal = (char*)x->client_vertex + size * (lv + lc);
+	}
+	return;
+#endif
 
 #ifndef OPENGL_ES
 	if(!glx_version || settings.force_displaylist) {
@@ -169,6 +213,40 @@ void glx_displaylist_update(struct glx_displaylist* x, size_t size, int type, vo
 }
 
 void glx_displaylist_draw(struct glx_displaylist* x, int type) {
+#ifdef __EMSCRIPTEN__
+	/* Use client-side vertex arrays for Emscripten */
+	if(x->size == 0) return;
+
+	glEnableClientState(GL_VERTEX_ARRAY);
+
+	switch(type) {
+		case GLX_DISPLAYLIST_NORMAL: glVertexPointer(3, GL_SHORT, 0, x->client_vertex); break;
+		case GLX_DISPLAYLIST_POINTS:
+		case GLX_DISPLAYLIST_ENHANCED: glVertexPointer(3, GL_FLOAT, 0, x->client_vertex); break;
+	}
+
+	if(x->has_color) {
+		glEnableClientState(GL_COLOR_ARRAY);
+		glColorPointer(4, GL_UNSIGNED_BYTE, 0, x->client_color);
+	}
+
+	if(x->has_normal) {
+		glEnableClientState(GL_NORMAL_ARRAY);
+		glNormalPointer(GL_BYTE, 0, x->client_normal);
+	}
+
+	if(type == GLX_DISPLAYLIST_POINTS) {
+		glDrawArrays(GL_POINTS, 0, x->size);
+	} else {
+		glDrawArrays(GL_TRIANGLES, 0, x->size);
+	}
+
+	if(x->has_normal)
+		glDisableClientState(GL_NORMAL_ARRAY);
+	if(x->has_color)
+		glDisableClientState(GL_COLOR_ARRAY);
+	glDisableClientState(GL_VERTEX_ARRAY);
+#else
 #ifndef OPENGL_ES
 	if(!glx_version || settings.force_displaylist) {
 		glCallList(x->legacy);
@@ -197,17 +275,13 @@ void glx_displaylist_draw(struct glx_displaylist* x, int type) {
 			glNormalPointer(GL_BYTE, 0, (const void*)(x->size * (len_vertex + len_color)));
 		}
 
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-
 		if(type == GLX_DISPLAYLIST_POINTS) {
 			glDrawArrays(GL_POINTS, 0, x->size);
 		} else {
-#ifdef OPENGL_ES
-			glDrawArrays(GL_TRIANGLES, 0, x->size);
-#else
 		glDrawArrays(GL_QUADS, 0, x->size);
-#endif
 		}
+
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
 
 		if(x->has_normal)
 			glDisableClientState(GL_NORMAL_ARRAY);
@@ -217,6 +291,7 @@ void glx_displaylist_draw(struct glx_displaylist* x, int type) {
 #ifndef OPENGL_ES
 	}
 #endif
+#endif /* __EMSCRIPTEN__ */
 }
 
 void glx_enable_sphericalfog() {
@@ -267,6 +342,15 @@ void glx_enable_sphericalfog() {
 	matrix_upload();
 	matrix_pop(matrix_model);
 
+#ifdef __EMSCRIPTEN__
+	/* On Emscripten, GL_COLOR_MATERIAL + vertex arrays with lighting causes
+	   all-white colors in legacy GL emulation. Use simple fog-only approach. */
+	glEnable(GL_FOG);
+	glFogf(GL_FOG_MODE, GL_LINEAR);
+	glFogf(GL_FOG_START, 0.0F);
+	glFogf(GL_FOG_END, settings.render_distance);
+	glFogfv(GL_FOG_COLOR, fog_color);
+#else
 	glEnable(GL_LIGHTING);
 	glEnable(GL_LIGHT1);
 	glEnable(GL_COLOR_MATERIAL);
@@ -280,16 +364,17 @@ void glx_enable_sphericalfog() {
 	glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, dir);
 	float dif[4] = {0.0F, 0.0F, 0.0F, 1.0F};
 	glLightfv(GL_LIGHT1, GL_DIFFUSE, dif);
-	float amb2[4] = {1.0F, 1.0F, 1.0F, 1.0F};
-	glLightfv(GL_LIGHT1, GL_AMBIENT, amb2);
 	glLightf(GL_LIGHT1, GL_SPOT_CUTOFF, tan(16.0F / map_size_y) / PI * 180.0F);
 	glLightf(GL_LIGHT1, GL_SPOT_EXPONENT, 128.0F);
+	float amb2[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+	glLightfv(GL_LIGHT1, GL_AMBIENT, amb2);
 	glNormal3f(0.0F, 1.0F, 0.0F);
 	glEnable(GL_FOG);
 	glFogf(GL_FOG_MODE, GL_LINEAR);
 	glFogf(GL_FOG_START, 0.0F);
 	glFogf(GL_FOG_END, settings.render_distance);
 	glFogfv(GL_FOG_COLOR, fog_color);
+#endif
 #endif
 	glx_fog = 1;
 }
@@ -313,11 +398,15 @@ void glx_disable_sphericalfog() {
 	}
 #else
 	glDisable(GL_FOG);
+#ifdef __EMSCRIPTEN__
+	/* Lighting was not enabled on Emscripten */
+#else
 	glDisable(GL_COLOR_MATERIAL);
 	glDisable(GL_LIGHT1);
 	glDisable(GL_LIGHTING);
 	float a[4] = {0.2F, 0.2F, 0.2F, 1.0F};
 	glLightModelfv(GL_LIGHT_MODEL_AMBIENT, a);
+#endif
 #endif
 	glx_fog = 0;
 }

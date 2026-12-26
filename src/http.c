@@ -17,6 +17,24 @@
 	along with BetterSpades.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#ifdef __EMSCRIPTEN__
+/* Emscripten: http.h uses BSD sockets which are not available.
+   Stub out http_get/http_process/http_release - the server browser
+   will show an empty list, but direct connect still works. */
+#include <stddef.h>
+
+#define HTTP_STATUS_FAILED 0
+#define HTTP_STATUS_COMPLETED 1
+#define HTTP_STATUS_PENDING 2
+
+struct http_t { int status; char* response_data; };
+
+void* http_get(const char* url, const char* headers) { return NULL; }
+int http_process(void* request) { return HTTP_STATUS_FAILED; }
+void http_release(void* request) { }
+
+#else /* !__EMSCRIPTEN__ */
+
 #define HTTP_IMPLEMENTATION
 
 #ifdef _WIN32
@@ -26,3 +44,5 @@
 #include <stdint.h>
 
 #include "http.h"
+
+#endif /* __EMSCRIPTEN__ */

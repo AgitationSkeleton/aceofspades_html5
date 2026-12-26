@@ -78,6 +78,9 @@ void chunk_init() {
 	channel_create(&chunk_result_queue, sizeof(struct chunk_result_packet), CHUNKS_PER_DIM * CHUNKS_PER_DIM);
 	ht_setup(&chunk_block_queue, sizeof(struct chunk*), sizeof(struct chunk_result_packet), 64);
 
+#ifdef __EMSCRIPTEN__
+	log_info("Chunk generation: single-threaded (Emscripten)");
+#else
 	pthread_mutex_init(&chunk_block_queue_lock, NULL);
 
 	int chunk_enabled_cores = min(max(window_cpucores() / 2, 1), CHUNK_WORKERS_MAX);
@@ -87,6 +90,7 @@ void chunk_init() {
 
 	for(size_t k = 0; k < chunk_enabled_cores; k++)
 		pthread_create(threads + k, NULL, chunk_generate, NULL);
+#endif
 }
 
 static int chunk_sort(const void* a, const void* b) {
@@ -806,6 +810,69 @@ void chunk_update_all() {
 }
 
 void chunk_rebuild_all() {
+#ifdef __EMSCRIPTEN__
+	/* Emscripten has no worker threads - build all chunks synchronously */
+	for(int k = CHUNKS_PER_DIM / 2; k >= 0; k--) {
+		for(int i = k; i < CHUNKS_PER_DIM - k; i++) {
+			struct chunk* build[] = {
+				chunks + i + k * CHUNKS_PER_DIM,
+				chunks + i + (CHUNKS_PER_DIM - k - 1) * CHUNKS_PER_DIM,
+				chunks + k + i * CHUNKS_PER_DIM,
+				chunks + (CHUNKS_PER_DIM - k - 1) + i * CHUNKS_PER_DIM,
+			};
+
+			for(size_t j = 0; j < sizeof(build) / sizeof(*build); j++) {
+				struct chunk* c = build[j];
+				struct chunk_result_packet result;
+				result.chunk = c;
+				result.minimap_data = malloc(CHUNK_SIZE * CHUNK_SIZE * sizeof(uint32_t));
+				tesselator_create(&result.tesselator, VERTEX_INT, 0);
+
+				struct libvxl_chunk_copy blocks;
+				map_copy_blocks(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE);
+
+				if(settings.greedy_meshing)
+					chunk_generate_greedy(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE, &result.tesselator,
+										  &result.max_height);
+				else
+					chunk_generate_naive(&blocks, &result.tesselator, &result.max_height, settings.ambient_occlusion);
+
+				size_t chunk_x = c->x * CHUNK_SIZE;
+				size_t chunk_y = c->y * CHUNK_SIZE;
+				uint32_t last_position = 0;
+				for(int m = blocks.blocks_sorted_count - 1; m >= 0; m--) {
+					struct libvxl_block* blk = blocks.blocks_sorted + m;
+					if(blk->position != last_position || m == blocks.blocks_sorted_count - 1) {
+						last_position = blk->position;
+						int bx = key_getx(blk->position);
+						int bz = key_gety(blk->position);
+						uint32_t* out = result.minimap_data + (bx - chunk_x + (bz - chunk_y) * CHUNK_SIZE);
+						if((bx % 64) > 0 && (bz % 64) > 0)
+							*out = rgb2bgr(blk->color) | 0xFF000000;
+						else
+							*out = rgba(255, 255, 255, 255);
+					}
+				}
+
+				libvxl_copy_chunk_destroy(&blocks);
+
+				if(!c->created) {
+					glx_displaylist_create(&c->display_list, true, false);
+					c->created = true;
+				}
+				c->max_height = result.max_height;
+				c->updated = false;
+				tesselator_glx(&result.tesselator, &c->display_list);
+				glBindTexture(GL_TEXTURE_2D, texture_minimap.texture_id);
+				glTexSubImage2D(GL_TEXTURE_2D, 0, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE,
+								CHUNK_SIZE, CHUNK_SIZE, GL_RGBA, GL_UNSIGNED_BYTE, result.minimap_data);
+				glBindTexture(GL_TEXTURE_2D, 0);
+				tesselator_free(&result.tesselator);
+				free(result.minimap_data);
+			}
+		}
+	}
+#else
 	channel_clear(&chunk_work_queue);
 
 	for(int k = CHUNKS_PER_DIM / 2; k >= 0; k--) {
@@ -827,11 +894,20 @@ void chunk_rebuild_all() {
 			}
 		}
 	}
+#endif
 }
 
 void chunk_block_update(int x, int y, int z) {
 	struct chunk* c = chunks + (x / CHUNK_SIZE) + (z / CHUNK_SIZE) * CHUNKS_PER_DIM;
 
+#ifdef __EMSCRIPTEN__
+	ht_insert(&chunk_block_queue, &c,
+			  &(struct chunk_work_packet) {
+				  .chunk = c,
+				  .chunk_x = c->x,
+				  .chunk_y = c->y,
+			  });
+#else
 	pthread_mutex_lock(&chunk_block_queue_lock);
 	ht_insert(&chunk_block_queue, &c,
 			  &(struct chunk_work_packet) {
@@ -840,6 +916,7 @@ void chunk_block_update(int x, int y, int z) {
 				  .chunk_y = c->y,
 			  });
 	pthread_mutex_unlock(&chunk_block_queue_lock);
+#endif
 }
 
 static bool iterate_chunk_updates(void* key, void* value, void* user) {
@@ -848,9 +925,70 @@ static bool iterate_chunk_updates(void* key, void* value, void* user) {
 	return true;
 }
 
+#ifdef __EMSCRIPTEN__
+static bool iterate_chunk_updates_sync(void* key, void* value, void* user) {
+	struct chunk_work_packet* work = (struct chunk_work_packet*)value;
+
+	struct chunk_result_packet result;
+	result.chunk = work->chunk;
+	result.minimap_data = malloc(CHUNK_SIZE * CHUNK_SIZE * sizeof(uint32_t));
+	tesselator_create(&result.tesselator, VERTEX_INT, 0);
+
+	struct libvxl_chunk_copy blocks;
+	map_copy_blocks(&blocks, work->chunk_x * CHUNK_SIZE, work->chunk_y * CHUNK_SIZE);
+
+	if(settings.greedy_meshing)
+		chunk_generate_greedy(&blocks, work->chunk_x * CHUNK_SIZE, work->chunk_y * CHUNK_SIZE, &result.tesselator,
+							  &result.max_height);
+	else
+		chunk_generate_naive(&blocks, &result.tesselator, &result.max_height, settings.ambient_occlusion);
+
+	size_t chunk_x = work->chunk_x * CHUNK_SIZE;
+	size_t chunk_y = work->chunk_y * CHUNK_SIZE;
+	uint32_t last_position = 0;
+	for(int k = blocks.blocks_sorted_count - 1; k >= 0; k--) {
+		struct libvxl_block* blk = blocks.blocks_sorted + k;
+		if(blk->position != last_position || k == blocks.blocks_sorted_count - 1) {
+			last_position = blk->position;
+			int bx = key_getx(blk->position);
+			int bz = key_gety(blk->position);
+			uint32_t* out = result.minimap_data + (bx - chunk_x + (bz - chunk_y) * CHUNK_SIZE);
+			if((bx % 64) > 0 && (bz % 64) > 0)
+				*out = rgb2bgr(blk->color) | 0xFF000000;
+			else
+				*out = rgba(255, 255, 255, 255);
+		}
+	}
+
+	libvxl_copy_chunk_destroy(&blocks);
+
+	/* Upload result directly */
+	if(!result.chunk->created) {
+		glx_displaylist_create(&result.chunk->display_list, true, false);
+		result.chunk->created = true;
+	}
+	result.chunk->max_height = result.max_height;
+	result.chunk->updated = false;
+	tesselator_glx(&result.tesselator, &result.chunk->display_list);
+	glBindTexture(GL_TEXTURE_2D, texture_minimap.texture_id);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, result.chunk->x * CHUNK_SIZE, result.chunk->y * CHUNK_SIZE,
+					CHUNK_SIZE, CHUNK_SIZE, GL_RGBA, GL_UNSIGNED_BYTE, result.minimap_data);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	tesselator_free(&result.tesselator);
+	free(result.minimap_data);
+
+	return true;
+}
+#endif
+
 void chunk_queue_blocks() {
+#ifdef __EMSCRIPTEN__
+	ht_iterate(&chunk_block_queue, NULL, iterate_chunk_updates_sync);
+	ht_clear(&chunk_block_queue);
+#else
 	pthread_mutex_lock(&chunk_block_queue_lock);
 	ht_iterate(&chunk_block_queue, NULL, iterate_chunk_updates);
 	ht_clear(&chunk_block_queue);
 	pthread_mutex_unlock(&chunk_block_queue_lock);
+#endif
 }

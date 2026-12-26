@@ -20,12 +20,16 @@
 #ifndef PING_H
 #define PING_H
 
+#ifndef __EMSCRIPTEN__
 #include <enet/enet.h>
+#endif
 
 #include "hashtable.h"
 
 struct ping_entry {
+#ifndef __EMSCRIPTEN__
 	ENetAddress addr;
+#endif
 	char aos[64];
 	float time_start;
 };

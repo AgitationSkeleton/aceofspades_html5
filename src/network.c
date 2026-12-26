@@ -17,7 +17,11 @@
 	along with BetterSpades.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#ifdef __EMSCRIPTEN__
+#include "websocket_net.h"
+#else
 #include <enet/enet.h>
+#endif
 #include <math.h>
 #include <string.h>
 
@@ -62,8 +66,10 @@ int compressed_chunk_data_estimate = 0;
 struct network_stat network_stats[40];
 float network_stats_last = 0.0F;
 
+#ifndef __EMSCRIPTEN__
 ENetHost* client;
 ENetPeer* peer;
+#endif
 
 char network_custom_reason[17];
 
@@ -300,7 +306,6 @@ void read_PacketStateData(void* data, int len) {
 		while(1) {
 			int r = libdeflate_zlib_decompress(d, compressed_chunk_data, compressed_chunk_data_offset, decompressed,
 											   avail_size, &decompressed_size);
-			// switch not fancy enough here, breaking out of the loop is not aesthetic
 			if(r == LIBDEFLATE_INSUFFICIENT_SPACE) {
 				avail_size += 1024 * 1024;
 				decompressed = realloc(decompressed, avail_size);
@@ -840,7 +845,9 @@ void read_PacketVersionGet(void* data, int len) {
 	ver.major = BETTERSPADES_MAJOR;
 	ver.minor = BETTERSPADES_MINOR;
 	ver.revision = BETTERSPADES_PATCH;
-#ifndef OPENGL_ES
+#ifdef __EMSCRIPTEN__
+	char* os = "BetterSpades (Web) " GIT_COMMIT_HASH;
+#elif !defined(OPENGL_ES)
 #ifdef OS_WINDOWS
 	char* os = "BetterSpades (Windows) " GIT_COMMIT_HASH;
 #endif
@@ -933,16 +940,29 @@ void network_send(int id, void* data, int len) {
 		network_stats[0].outgoing += len + 1;
 		network_send_tmp[0] = id;
 		memcpy(network_send_tmp + 1, data, len);
+#ifdef __EMSCRIPTEN__
+		ws_send(network_send_tmp, len + 1);
+#else
 		enet_peer_send(peer, 0, enet_packet_create(network_send_tmp, len + 1, ENET_PACKET_FLAG_RELIABLE));
+#endif
 	}
 }
 
 unsigned int network_ping() {
+#ifdef __EMSCRIPTEN__
+	return 0;
+#else
 	return network_connected ? peer->roundTripTime : 0;
+#endif
 }
 
 void network_disconnect() {
 	if(network_connected) {
+#ifdef __EMSCRIPTEN__
+		ws_disconnect();
+		network_connected = 0;
+		network_logged_in = 0;
+#else
 		enet_peer_disconnect(peer, 0);
 		network_connected = 0;
 		network_logged_in = 0;
@@ -956,9 +976,55 @@ void network_disconnect() {
 		}
 
 		enet_peer_reset(peer);
+#endif
 	}
 }
 
+#ifdef __EMSCRIPTEN__
+int network_connect_sub(char* ip, int port, int version) {
+	network_logged_in = 0;
+	*network_custom_reason = 0;
+	memset(network_stats, 0, sizeof(struct network_stat) * 40);
+
+	char url[256];
+	snprintf(url, sizeof(url), "ws://%s:%d/ws", ip, port);
+	log_info("WebSocket connecting to %s", url);
+
+	if(!ws_connect(url)) {
+		chat_showpopup("WebSocket connection failed", 3.0F, rgb(255, 0, 0));
+		return 0;
+	}
+
+	/* Wait for WebSocket to connect (up to 3 seconds, polling) */
+	float start = window_time();
+	while(window_time() - start < 3.0F) {
+		if(ws_is_connected()) {
+			network_received_packets = 0;
+			network_connected = 1;
+			return 1;
+		}
+		if(!ws_is_connecting()) {
+			chat_showpopup("Connection failed", 3.0F, rgb(255, 0, 0));
+			return 0;
+		}
+		/* Process events while waiting */
+		emscripten_sleep(10);
+	}
+
+	chat_showpopup("No response", 3.0F, rgb(255, 0, 0));
+	ws_disconnect();
+	return 0;
+}
+
+int network_connect(char* ip, int port) {
+	log_info("Connecting to %s at port %i (WebSocket)", ip, port);
+	if(network_connected) {
+		network_disconnect();
+	}
+	/* WebSocket connects directly, no version negotiation needed */
+	return network_connect_sub(ip, port, 0);
+}
+#else
 int network_connect_sub(char* ip, int port, int version) {
 	ENetAddress address;
 	ENetEvent event;
@@ -1002,6 +1068,7 @@ int network_connect(char* ip, int port) {
 	network_connected = 0;
 	return 0;
 }
+#endif
 
 int network_identifier_split(char* addr, char* ip_out, int* port_out) {
 	char* ip_start = strstr(addr, "aos://") + 6;
@@ -1028,6 +1095,23 @@ int network_identifier_split(char* addr, char* ip_out, int* port_out) {
 int network_connect_string(char* addr) {
 	char ip[32];
 	int port;
+#ifdef __EMSCRIPTEN__
+	/* For WebSocket, accept plain IP:port without aos:// prefix */
+	if(strncmp(addr, "aos://", 6) != 0) {
+		/* Treat as plain ip:port */
+		char* port_start = strchr(addr, ':');
+		if(port_start) {
+			strncpy(ip, addr, port_start - addr);
+			ip[port_start - addr] = 0;
+			port = strtoul(port_start + 1, NULL, 10);
+		} else {
+			strcpy(ip, addr);
+			port = 32887;
+		}
+		log_info("Direct connect to %s:%d", ip, port);
+		return network_connect(ip, port);
+	}
+#endif
 	if(!network_identifier_split(addr, ip, &port))
 		return 0;
 	return network_connect(ip, port);
@@ -1044,6 +1128,32 @@ int network_update() {
 			network_stats_last = window_time();
 		}
 
+#ifdef __EMSCRIPTEN__
+		/* Check if WebSocket is still connected */
+		if(!ws_is_connected()) {
+			hud_change(&hud_serverlist);
+			chat_showpopup("Connection lost", 10.0F, rgb(255, 0, 0));
+			log_error("WebSocket connection lost");
+			network_connected = 0;
+			network_logged_in = 0;
+			return 0;
+		}
+
+		/* Process all received WebSocket messages (must fit largest packet: MapChunk = 8192+1 bytes) */
+		uint8_t recv_buf[16384];
+		int recv_len;
+		while((recv_len = ws_recv(recv_buf, sizeof(recv_buf))) > 0) {
+			network_stats[0].ingoing += recv_len;
+			int id = recv_buf[0];
+			if(*packets[id]) {
+				log_debug("Packet id %i", id);
+				(*packets[id])(recv_buf + 1, recv_len - 1);
+			} else {
+				log_error("Invalid packet id %i, length: %i", id, recv_len - 1);
+			}
+			network_received_packets++;
+		}
+#else
 		ENetEvent event;
 		while(enet_host_service(client, &event, 0) > 0) {
 			switch(event.type) {
@@ -1070,6 +1180,7 @@ int network_update() {
 					return 0;
 			}
 		}
+#endif
 
 		if(network_logged_in && players[local_player_id].team != TEAM_SPECTATOR && players[local_player_id].alive) {
 			if(players[local_player_id].input.keys.packed != network_keys_last) {
@@ -1137,9 +1248,13 @@ int network_status() {
 }
 
 void network_init() {
+#ifdef __EMSCRIPTEN__
+	ws_init();
+#else
 	enet_initialize();
 	client = enet_host_create(NULL, 1, 1, 0, 0); // limit bandwidth here if you want to
 	enet_host_compress_with_range_coder(client);
+#endif
 
 	packets[PACKET_POSITIONDATA_ID] = read_PacketPositionData;
 	packets[PACKET_ORIENTATIONDATA_ID] = read_PacketOrientationData;

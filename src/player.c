@@ -870,7 +870,8 @@ int player_clipbox(float x, float y, float z) {
 		sz = 62;
 	else if(sz >= 64)
 		return 1;
-	return !map_isair((int)x, 63 - sz, (int)y);
+	int air = map_isair((int)x, 63 - sz, (int)y);
+	return !air;
 }
 
 void player_reposition(struct Player* p) {
