@@ -1088,6 +1088,27 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 #else
 		if(camera_mode != CAMERAMODE_SELECTION) {
 #endif
+			// (cs: the chat's scale, never smaller than the page's smallest readable text, web_text_min:
+			// on a phone the game draws at a low resolution and 8 px chat was a few CSS pixels tall; the
+			// lines start high enough for all six to fit)
+			float cs = scalef;
+#ifdef __EMSCRIPTEN__
+			cs = fmaxf(scalef, web_text_min_px / 8.0F);
+#endif
+			float chat_y = fmaxf(settings.window_height * 0.15F, 60.0F * cs);
+			float kill_y = settings.window_height - 22.0F * cs;   // the kill messages: top left
+#ifdef __EMSCRIPTEN__
+			// with touch controls the bottom is the sticks' and the top row the buttons': chat goes just
+			// under the buttons (room above it for the line being typed), the kill messages under the chat
+			if(web_chat_top > 0) {
+				chat_y = settings.window_height * (1.0F - web_chat_top) - 24.0F * cs;
+				int shown = 0;
+				for(int k = 0; k < 6; k++)
+					if((window_time() - chat_timer[0][k + 1] < 10.0F || chat_input_mode != CHAT_NO_INPUT) && strlen(chat[0][k + 1]) > 0)
+						shown = k + 1;
+				kill_y = chat_y - 10.0F * cs * shown - (shown ? 8.0F * cs : 0);
+			}
+#endif
 			font_select(FONT_SMALLFNT);
 
 			if(settings.chat_shadow) {
@@ -1096,7 +1117,7 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				for(int k = 0; k < 6; k++) {
 					if((window_time() - chat_timer[0][k + 1] < 10.0F || chat_input_mode != CHAT_NO_INPUT)
 					   && strlen(chat[0][k + 1]) > 0) {
-						chat_width = fmaxf(font_length(8.0F * scalef, chat[0][k + 1]), chat_width);
+						chat_width = fmaxf(font_length(8.0F * cs, chat[0][k + 1]), chat_width);
 						chat_height = k + 1;
 					}
 				}
@@ -1111,11 +1132,11 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 					glEnable(GL_BLEND);
 					glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 					if(chat_input_mode == CHAT_NO_INPUT) {
-						texture_draw_empty(3.0F * scalef, settings.window_height * 0.15F + 6.0F * scalef,
-										   chat_width + 16.0F * scalef, 10.0F * scalef * chat_height + 6.0F * scalef);
+						texture_draw_empty(3.0F * cs, chat_y + 6.0F * cs,
+										   chat_width + 16.0F * cs, 10.0F * cs * chat_height + 6.0F * cs);
 					} else {
-						texture_draw_empty(3.0F * scalef, settings.window_height * 0.15F + 26.0F * scalef,
-										   chat_width + 16.0F * scalef, 10.0F * scalef * chat_height + 6.0F * scalef);
+						texture_draw_empty(3.0F * cs, chat_y + 26.0F * cs,
+										   chat_width + 16.0F * cs, 10.0F * cs * chat_height + 6.0F * cs);
 					}
 					glDisable(GL_BLEND);
 				}
@@ -1126,32 +1147,32 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 			if(chat_input_mode != CHAT_NO_INPUT) {
 				switch(chat_input_mode) {
 					case CHAT_ALL_INPUT:
-						font_render(11.0F * scalef, settings.window_height * 0.15F + 20.0F * scalef, 8.0F * scalef,
+						font_render(11.0F * cs, chat_y + 20.0F * cs, 8.0F * cs,
 									"Global:");
 						break;
 					case CHAT_TEAM_INPUT:
-						font_render(11.0F * scalef, settings.window_height * 0.15F + 20.0F * scalef, 8.0F * scalef,
+						font_render(11.0F * cs, chat_y + 20.0F * cs, 8.0F * cs,
 									"Team:");
 						break;
 				}
 				int l = strlen(chat[0][0]);
 				chat[0][0][l] = '_';
 				chat[0][0][l + 1] = 0;
-				font_render(11.0F * scalef, settings.window_height * 0.15F + 10.0F * scalef, 8.0F * scalef, chat[0][0]);
+				font_render(11.0F * cs, chat_y + 10.0F * cs, 8.0F * cs, chat[0][0]);
 				chat[0][0][l] = 0;
 			}
 
 			for(int k = 0; k < 6; k++) {
 				if(window_time() - chat_timer[0][k + 1] < 10.0F || chat_input_mode != CHAT_NO_INPUT) {
 					glColor3ub(red(chat_color[0][k + 1]), green(chat_color[0][k + 1]), blue(chat_color[0][k + 1]));
-					font_render(11.0F * scalef, settings.window_height * 0.15F - 10.0F * scalef * k, 8.0F * scalef,
+					font_render(11.0F * cs, chat_y - 10.0F * cs * k, 8.0F * cs,
 								chat[0][k + 1]);
 				}
 
 				if(window_time() - chat_timer[1][k + 1] < 10.0F) {
 					glColor3ub(red(chat_color[1][k + 1]), green(chat_color[1][k + 1]), blue(chat_color[1][k + 1]));
-					font_render(11.0F * scalef, settings.window_height - 22.0F * scalef - 10.0F * scalef * k,
-								8.0F * scalef, chat[1][k + 1]);
+					font_render(11.0F * cs, kill_y - 10.0F * cs * k,
+								8.0F * cs, chat[1][k + 1]);
 				}
 			}
 

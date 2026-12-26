@@ -49,6 +49,8 @@ void web_fly_move(struct Player* p, float fsynctics, int id);
 void web_jump_pressed(void);
 void web_rules_frame(void);
 extern int web_screensaver;
+extern float web_chat_top;      // with touch controls: the top of the screen their button row takes (0..1), else 0
+extern float web_text_min_px;   // smallest readable text, in canvas pixels (the page's)
 #define web_screensaver_on() web_screensaver   // watching bots (screensaver mode): spectate, camera follows them
 #define WEB_SPADE_DAMAGE(d) (web_mode == WEB_MODE_CREATIVE ? 100 : (d))
 #define WEB_POS_INTERVAL (web_flying(local_player_id) ? 0.05F : 1.0F)

@@ -106,6 +106,14 @@ EMSCRIPTEN_KEEPALIVE void web_apply_config(void) {
 }
 
 // draw every Nth display frame (1 = full rate, 2 = half: for slow or battery-powered devices)
+// The smallest readable text in canvas pixels, from the page (play.js): chat is never drawn smaller.
+float web_text_min_px = 0;
+float web_chat_top = 0;
+EMSCRIPTEN_KEEPALIVE void web_text_min(float px, float top) {
+	web_text_min_px = px > 0 && px < 200 ? px : 0;
+	web_chat_top = top > 0 && top < 0.5F ? top : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void web_frame_interval(int n) {
 	emscripten_set_main_loop_timing(EM_TIMING_RAF, n < 1 ? 1 : (n > 4 ? 4 : n));
 }

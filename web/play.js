@@ -117,6 +117,21 @@ function applySettings(p) {
   if (touch && !saver) touch.show(touch.mode() === 'on' || (touch.mode() === 'auto' && touch.active()));
 }
 
+// ---- chat readable on any screen: never drawn smaller than 12 CSS px with touch controls (a phone
+// draws the game at a low resolution) or 9 CSS px otherwise, and with touch controls drawn under
+// their top row, away from the sticks (hud.c, web_text_min) ----
+let textMinSent = -1;
+setInterval(() => {
+  if (!running || !Module._web_text_min) return;
+  const c = document.getElementById('canvas');
+  if (!c || !c.clientHeight) return;
+  const touchOn = !!(touch && !saver && (touch.mode() === 'on' || (touch.mode() === 'auto' && touch.active())));
+  const px = Math.round((touchOn ? 12 : 9) * c.height / c.clientHeight * 10) / 10;
+  // (and with touch controls, chat under their top row of buttons: touch.js puts it in the top 15%)
+  const top = touchOn ? 0.15 : 0;
+  if (px + top !== textMinSent) { textMinSent = px + top; Module._web_text_min(px, top); }
+}, 1000);
+
 // ---- weapons the server bans (left off the weapon select screen) ----
 // The relay knows them for its own server (from the piqueserver config); for others the game
 // learns them from the server's messages, remembered here for a day.
