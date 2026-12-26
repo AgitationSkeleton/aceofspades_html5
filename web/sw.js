@@ -9,7 +9,7 @@
 // the very first install takes over at once. Files not kept yet come from the network.
 try { importScripts('precache.js'); } catch (e) { self.AOS_BUILD = 'dev'; self.AOS_FILES = []; }
 const CACHE = 'aos-' + self.AOS_BUILD;
-const LIVE = /\/(servers|rooms|relay|room|health|version\.json)$/;   // live answers: never kept
+const LIVE = /\/(servers|rooms|relay|room|health|version\.json)$|\/maps\//;   // live answers (and the map repository): never kept
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)

@@ -42,6 +42,6 @@ const wss = SITE.replace(/^http/, 'ws') + '/relay';
 writeFileSync(join(www, 'config.js'), site.trimEnd() + `
 
 // added for the ${APP} app (mobile/web.mjs): the page is https://localhost/ here
-Object.assign(window.AOS_CONFIG = window.AOS_CONFIG || {}, { relay: ${JSON.stringify(wss)}, fixedRelay: true, app: ${JSON.stringify(APP)}, appVersion: ${JSON.stringify(VERSION)} });
+Object.assign(window.AOS_CONFIG = window.AOS_CONFIG || {}, { relay: ${JSON.stringify(wss)}, fixedRelay: true, app: ${JSON.stringify(APP)}, appVersion: ${JSON.stringify(VERSION)}, site: ${JSON.stringify(SITE + '/')} });
 `);
 console.log(`${www}: dist (without ${[...SKIP].join(', ')}); config.js for ${SITE}`);

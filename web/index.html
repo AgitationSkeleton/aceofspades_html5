@@ -128,6 +128,8 @@
       <div class="credit nav" tabindex="0"><h3>Libraries: server and page</h3>
         <p>json-c (MIT) &middot; libmapvxl (SpadesX, MIT) &middot; tomlc99 (CK Tan, MIT) &middot; uthash (Troy D. Hanson, BSD-1-Clause) &middot; zlib (Jean-loup Gailly and Mark Adler, zlib) &middot; qrcode-generator (Kazuhiko Arase, MIT) &middot; jsQR (Cosmo Wolfe, Apache-2.0)</p>
         <p>Built with Emscripten (MIT / University of Illinois/NCSA), including musl libc (MIT). <a href="licenses/NOTICES.txt" target="_blank" rel="noopener noreferrer">Licence notices</a></p></div>
+      <div class="credit nav" tabindex="0"><h3>Map repository</h3>
+        <p>Community maps are browsed and downloaded from <a href="https://aos.party/" target="_blank" rel="noopener noreferrer">aos.party</a>, the Ace of Spades map repository. Each map belongs to its authors, as credited there.</p></div>
       <div class="credit nav" tabindex="0"><h3>Thanks</h3>
         <p><a href="https://github.com/piqueserver/piqueserver" target="_blank" rel="noopener noreferrer">piqueserver</a> and the community servers this client plays on.</p></div>
       <div class="credit nav" tabindex="0"><h3>This port</h3>
@@ -151,11 +153,26 @@
     <h2>Saved levels</h2>
     <div class="toolbar">
       <button class="nav" id="levels-import">Import level...</button>
+      <button class="nav" id="levels-browse">Browse maps...</button>
       <button class="nav" data-back>Back</button>
     </div>
     <input id="levels-file" type="file" accept=".vxl,.toml" multiple hidden>
     <p class="hint" id="levels-msg"></p>
     <div class="level-grid" id="level-grid"></div>
+  </section>
+
+  <section id="s-maprepo" class="screen wide-screen" hidden>
+    <h2 id="repo-title">Map repository</h2>
+    <div class="toolbar">
+      <input id="repo-q" class="nav" type="search" placeholder="Search maps and authors" aria-label="Search maps and authors" maxlength="40" spellcheck="false" autocomplete="off" enterkeyhint="search">
+      <button class="nav" id="repo-search">Search</button>
+      <button class="nav" id="repo-prev" aria-label="Previous page">&lt;</button>
+      <span class="hint repo-page" id="repo-page"></span>
+      <button class="nav" id="repo-next" aria-label="Next page">&gt;</button>
+      <button class="nav" data-back>Back</button>
+    </div>
+    <p class="hint repo-line"><span id="repo-msg"></span> <span class="repo-credit">Maps from <a href="https://aos.party/" target="_blank" rel="noopener noreferrer">aos.party</a>, the community map repository; each map belongs to its authors.</span></p>
+    <div class="level-grid repo-grid" id="repo-grid"></div>
   </section>
 
   <section id="s-servers" class="screen" hidden>
@@ -228,7 +245,7 @@
     <label class="row"><span class="label">Mode</span>
       <select id="host-mode" class="nav"><option value="ctf">Capture the flag</option><option value="tdm">Team deathmatch</option><option value="dm">Deathmatch (free-for-all)</option><option value="babel">Babel</option><option value="creative">Creative</option><option value="zombie">Zombie Infection</option></select></label>
     <label class="row"><span class="label">Map</span>
-      <select id="host-map" class="nav"><option value="random">Random map</option><option value="Border_Hallway">Border Hallway</option><optgroup id="host-saved" label="Saved levels"></optgroup><option value="import">Import level...</option></select></label>
+      <select id="host-map" class="nav"><option value="random">Random map</option><option value="Border_Hallway">Border Hallway</option><optgroup id="host-saved" label="Saved levels"></optgroup><option value="import">Import level...</option><option value="maprepo" id="host-maprepo">Browse map repository...</option></select></label>
     <label class="row" id="host-type-row"><span class="label">Map type</span>
       <select id="host-type" class="nav"><option value="any">Surprise me</option>
         <optgroup label="Natural"><option value="classic" selected>Rolling hills</option><option value="island">Island</option><option value="inland">Valley</option><option value="archipelago">Archipelago</option><option value="floating">Floating islands</option><option value="flat">Flatlands</option></optgroup>

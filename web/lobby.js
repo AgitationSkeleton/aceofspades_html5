@@ -24,6 +24,22 @@ const LOBBY_UI = (() => {
   const amHost = () => session?.room && session.room.host === session.you;
   const send = (o) => { try { if (session?.ws?.readyState === 1) session.ws.send(JSON.stringify(o)); } catch (e) { /* closed */ } };
 
+  // The address bar shows the room's link (?join=CODE) while this page is in a room, so the address
+  // itself can be shared (as in ShareDoom); gone again when it leaves. Not in the apps (no address bar).
+  function showAddress(code) {
+    if (!/^https?:$/.test(location.protocol) || AOS.CFG.app || window.aosApp) return;
+    const u = new URL(location.href);
+    if (code) u.searchParams.set('join', code); else u.searchParams.delete('join');
+    if (u.href !== location.href) history.replaceState(history.state, '', u);
+  }
+  // the room's invite link: the site's own address (in the apps, the site they belong to)
+  function inviteLink(code) {
+    const u = new URL('index.html', AOS.CFG.site ? AOS.CFG.site.replace(/\/*$/, '/') : location.href);
+    u.search = '?join=' + code;
+    u.hash = '';
+    return u.toString();
+  }
+
   function connect(code, opts = {}) {
     if (session) leave(true);
     session = { code, hostKey: opts.hostKey || '', password: opts.password || '', tries: 0, token: '', room: null };
@@ -51,6 +67,7 @@ const LOBBY_UI = (() => {
   function fail(text) {
     const was = session;
     session = null;
+    showAddress(null);
     if (was) try { was.closing = true; was.ws?.close(); } catch (e) { /* closed */ }
     stopOnlineHost();
     if (!$('play').hidden && lanSession?.kind === 'join') stopPlay();
@@ -67,6 +84,7 @@ const LOBBY_UI = (() => {
     send({ t: 'leave' });
     try { s.ws?.close(); } catch (e) { /* closed */ }
     session = null;
+    showAddress(null);
     stopOnlineHost();
     if (!quiet && screen === 's-room') go('s-multi', false);
   }
@@ -81,6 +99,7 @@ const LOBBY_UI = (() => {
         s.you = m.you; s.token = m.token; s.room = m.room; s.tries = 0; s.hostKey = '';
         $('room-log').innerHTML = '';
         status('');
+        showAddress(m.room?.code || s.code);
         if (screen !== 's-room' && $('play').hidden) go('s-room');
         paint();
         break;
@@ -288,9 +307,8 @@ const LOBBY_UI = (() => {
   $('room-leave').onclick = () => leave();
   $('room-edit').onclick = () => { showForm(session.room); };
   $('room-copy').onclick = async () => {
-    const url = new URL('index.html', location.href);
-    url.search = '?join=' + session.room.code;
-    try { await navigator.clipboard.writeText(url.toString()); $('room-copy').textContent = 'Copied'; } catch (e) { status(url.toString()); }
+    const link = inviteLink(session.room.code);
+    try { await navigator.clipboard.writeText(link); $('room-copy').textContent = 'Copied'; } catch (e) { status(link); }
     setTimeout(() => { $('room-copy').textContent = 'Copy link'; }, 2000);
   };
   $('room-say').addEventListener('keydown', (e) => {
@@ -440,7 +458,11 @@ const LOBBY_UI = (() => {
   setInterval(() => { if (session?.room) send({ t: 'ping' }); }, 20000);
   // ?join=CODE opens the room
   const joinParam = AOS.params.get('join');
-  if (joinParam && base()) { go('s-joincode'); $('jc-code').value = joinParam.toUpperCase(); setTimeout(() => joinCode(joinParam, ''), 0); }
+  // (gone from the address until the room lets us in: the welcome puts it back, and a refused join
+  // leaves a clean address)
+  if (joinParam) showAddress(null);
+  // (after this file has run: go() reaches LOBBY_UI, which does not exist until then)
+  if (joinParam && base()) setTimeout(() => { go('s-joincode'); $('jc-code').value = joinParam.toUpperCase(); joinCode(joinParam, ''); }, 0);
 
-  return { inRoom, fromForm, onPlayEnded, screenChanged, leave, session: () => session };
+  return { inRoom, fromForm, onPlayEnded, screenChanged, leave, session: () => session, roomCode: () => (session?.room ? session.room.code || session.code : null) };
 })();

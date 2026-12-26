@@ -21,6 +21,8 @@
 //       GET /rooms   -> { now, rooms: [ { code, name, map, mode, players, max } ] }  (LAN games
 //                       hosted from the asker's own address; WebSocket /room, see below)
 //       GET /health  -> "ok"
+//       GET /maps/... -> the map repository browser's cached view of https://aos.party (maprepo.mjs),
+//                       unless --no-map-repo
 //       /lobby/... and /scores...: online lobbies and high scores (lobby-node.mjs), unless
 //                       --no-lobby; --lobby-url sends pages to another lobby server instead
 //       anything else: a file from --static
@@ -72,6 +74,7 @@ const DEFAULTS = {
   lobbyUrl: '',
   lobbyMax: 50,
   scoresFile: path.join(HERE, 'scores.json'),
+  mapRepo: 'https://aos.party',
 };
 const MAX_PACKET = 1500;
 const MASTER_MAX = 4 << 20;   // bytes of master list read at most
@@ -117,6 +120,8 @@ function parseArgs(argv) {
       case '--lobby-url': o.lobbyUrl = v(); o.lobby = false; break;   // (pages use that server; none here)
       case '--lobby-max': o.lobbyMax = Number(v()); break;
       case '--scores-file': o.scoresFile = v() ? path.resolve(argv[i]) : ''; break;
+      case '--map-repo': o.mapRepo = v(); break;   // (https://aos.party, or a loopback mock in tests)
+      case '--no-map-repo': o.mapRepo = ''; break;
       case '--verbose': case '-v': o.verbose = true; break;
       case '--help': case '-h': console.log(HELP); process.exit(0); break;
       default: console.error(`unknown option ${a} (--help)`); process.exit(2);
@@ -137,6 +142,9 @@ const HELP = `Ace of Spades HTML5 server: game pages + WebSocket <-> UDP relay
   --lobby-url URL     pages use the lobby + score server at URL (e.g. a Cloudflare Worker)
   --lobby-max N       online lobbies at most (default 50)
   --scores-file F     where high scores are kept (default scores.json next to this file)
+  --no-map-repo       no map repository browser (/maps/: a small cache of https://aos.party's
+                      map list, thumbnails and .vxl files for the menu)
+  --map-repo URL      its site: https://aos.party (default), or an http://127.0.0.1:PORT mock
   --only-pins         only the pinned and --allow servers; the page shows one button for the
                       first pin and no relay setting (a server that bans the relay's address
                       shuts out every relay player, so a relay is best kept to its own server)
@@ -483,6 +491,7 @@ const MIME = {
 const locked = () => !opt.list && !opt.open && opt.pin.length > 0;
 function siteConfig() {
   const add = { lobby: opt.lobbyUrl || (opt.lobby ? '' : false) };
+  if (!mapRepo) add.maps = false;   // (no map repository browser here)
   if (locked()) {
     const addr = opt.alias[0] || opt.pin[0];
     add.only = { name: opt.label || opt.pinName[0] || addr, addr };
@@ -523,6 +532,7 @@ const httpServer = http.createServer({ headersTimeout: 10000, requestTimeout: 30
   const urlPath = (req.url || '/').split('?')[0];
   if (req.method === 'OPTIONS') { res.writeHead(204, { ...headers, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' }); res.end(); return; }
   if (lobby && (urlPath.startsWith('/lobby/') || urlPath === '/scores' || urlPath === '/scores/start')) { lobby.http(req, res, urlPath, headers); return; }
+  if (mapRepo && urlPath.startsWith('/maps/')) { mapRepo.http(req, res, urlPath, headers); return; }
   if (req.method === 'GET' && urlPath === '/servers') {
     res.writeHead(200, { ...headers, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(serverList()));
@@ -892,6 +902,13 @@ if (opt.lobby) {
   // (missing or unreadable: the relay and the site still run, without rooms or scores)
   try { lobby = (await import('./lobby-node.mjs')).createLobby({ opt, log, clientIp, originOk, Conn }); }
   catch (e) { log('online rooms and scores are off: lobby-node.mjs did not load:', e.message); }
+}
+
+// ---- the map repository browser's cache of aos.party: maprepo.mjs, unless --no-map-repo ----
+let mapRepo = null;
+if (opt.mapRepo) {
+  try { mapRepo = (await import('./maprepo.mjs')).createMapRepo({ base: opt.mapRepo, log, clientIp, originOk }); }
+  catch (e) { log('map repository browser is off:', e.message); }
 }
 
 // ---- start -----------------------------------------------------------------------------------

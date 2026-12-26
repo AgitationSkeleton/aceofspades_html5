@@ -23,6 +23,17 @@ const AOS = (() => {
       return (u.origin + u.pathname.replace(/\/relay$/, '')).replace(/\/+$/, '');
     } catch (e) { return null; }
   }
+  // the map repository browser's proxy (relay maprepo.mjs): AOS_CONFIG.maps (false: none), else
+  // the relay's own host, found like the lobby, so pages served elsewhere (the apps) reach it too
+  function mapsBase() {
+    const c = CFG.maps;
+    if (c === false) return null;
+    if (typeof c === 'string' && c) return c.replace(/\/+$/, '');
+    try {
+      const u = new URL(relayUrl().replace(/^ws/, 'http'));
+      return (u.origin + u.pathname.replace(/\/relay$/, '')).replace(/\/+$/, '') + '/maps';
+    } catch (e) { return null; }
+  }
   function serversUrl() {
     if (CFG.servers) return CFG.servers;
     const u = new URL(relayUrl().replace(/^ws/, 'http'));
@@ -320,7 +331,7 @@ const AOS = (() => {
   });
 
   return {
-    CFG, params, relayUrl, serversUrl, lobbyBase, parseAddress,
+    CFG, params, relayUrl, serversUrl, lobbyBase, mapsBase, parseAddress,
     KEYCODE_TO_GLFW, keyName, KEY_ACTIONS, PAD_BUTTONS, PAD_ACTIONS, PAD_DPAD_BITS,
     defaultProfile, loadProfile, saveProfile, cleanName, configIni, lowEnd, touchDevice, renderScale,
     snapshot, mergedSnapshot, pressed, stick,

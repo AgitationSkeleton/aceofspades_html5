@@ -1,5 +1,6 @@
 // Saved levels: .vxl maps kept in the browser (IndexedDB), shared by the menu page and the game
-// pages (same origin). Each entry: { name, vxl: ArrayBuffer, thumb: data URL, size, saved: ms }.
+// pages (same origin). Each entry: { name, vxl: ArrayBuffer, thumb: data URL, size, saved: ms,
+// meta, source }; source: where it was downloaded from ({ site, id, title, authors }), or none.
 'use strict';
 
 const LEVELS = (() => {
@@ -85,6 +86,11 @@ const LEVELS = (() => {
     return b.buffer;
   }
 
+  function cleanSource(s) {
+    if (!s || typeof s !== 'object' || !(Number(s.id) > 0)) return null;
+    const str = (v, n) => String(v || '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, n);
+    return { site: str(s.site, 40), id: Number(s.id) | 0, title: str(s.title, 80), authors: (Array.isArray(s.authors) ? s.authors : []).slice(0, 6).map((a) => str(a, 40)) };
+  }
   function cleanName(name) {
     return String(name || '').replace(/[^\x20-\x7e]/g, '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
   }
@@ -154,11 +160,12 @@ const LEVELS = (() => {
     },
     async get(name) { return (await tx('readonly', (s) => s.get(key(name)))) || null; },
     async has(name) { return !!(await tx('readonly', (s) => s.getKey(key(name)))); },
-    // meta (optional): what the level has besides blocks: { snow, lava, fog: [r, g, b] }
-    async put(name, vxl, meta = null) {
+    // meta (optional): what the level has besides blocks: { snow, lava, fog: [r, g, b] };
+    // source (optional): the map repository it came from ({ site, id, title, authors })
+    async put(name, vxl, meta = null, source = null) {
       name = cleanName(name);
       if (!name) throw new Error('No name');
-      const entry = { key: key(name), name, vxl, size: vxl.byteLength, saved: Date.now(), thumb: thumbnail(vxl), meta: cleanMeta(meta) };
+      const entry = { key: key(name), name, vxl, size: vxl.byteLength, saved: Date.now(), thumb: thumbnail(vxl), meta: cleanMeta(meta), source: cleanSource(source) };
       await tx('readwrite', (s) => s.put(entry));
       return entry;
     },

@@ -18,10 +18,10 @@ if (!existsSync(join(dist, 'index.html')) || !existsSync(join(dist, 'game', 'aos
 
 mkdirSync(out, { recursive: true });
 // The relay lives in <folder>/app (a virus scanner on the game server once locked the name
-// <folder>/relay.mjs for good). lobby-*.mjs sit beside it: relay.mjs loads them for its own rooms.
+// <folder>/relay.mjs for good). lobby-*.mjs and maprepo.mjs sit beside it: relay.mjs loads them (its own rooms, the map browser).
 mkdirSync(join(out, 'app'), { recursive: true });
-for (const f of ['relay.mjs', 'lobby-node.mjs', 'lobby-core.mjs']) copyFileSync(join(root, 'server', f), join(out, 'app', f));
-console.log('copied app/relay.mjs, app/lobby-node.mjs, app/lobby-core.mjs');
+for (const f of ['relay.mjs', 'lobby-node.mjs', 'lobby-core.mjs', 'maprepo.mjs']) copyFileSync(join(root, 'server', f), join(out, 'app', f));
+console.log('copied app/relay.mjs, app/lobby-node.mjs, app/lobby-core.mjs, app/maprepo.mjs');
 for (const n of ['SETUP.bat', 'UPDATE.bat', 'relay-settings.bat', 'relay-settings.local.bat', 'run-relay.bat', 'start-relay.bat', 'stop-relay.bat', 'route-dns.bat', 'README.txt']) {
   if (!existsSync(join(here, n))) continue;   // (relay-settings.local.bat: a deployment's own)
   const text = readFileSync(join(here, n), 'utf8').replace(/\r?\n/g, '\r\n');

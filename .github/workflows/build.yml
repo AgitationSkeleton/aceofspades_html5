@@ -30,4 +30,5 @@ jobs:
           node --test tests/lobby-core.test.mjs tests/levels-export.test.mjs tests/mapgen.test.mjs
           node tests/relay-security.mjs
           node tests/relay-alias.mjs
+          node --test tests/maprepo-proxy.test.mjs
           node --test client/test/policy.test.js

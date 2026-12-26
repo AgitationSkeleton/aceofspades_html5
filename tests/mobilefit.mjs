@@ -4,6 +4,7 @@
 // must fit. Every button, field and list on a screen must also be at least 44 CSS px tall (a
 // finger's size on a touch screen), and so must the in-game touch buttons. Usage: node tests/mobilefit.mjs [out-dir]   (relay on :8791, test server 32899)
 import { chromium } from 'playwright';
+import { MAPS, PNG } from './fixtures/aosparty-mock.mjs';
 const AOS_PORT = process.env.AOS_PORT || '8791';   // (the dev relay's port)
 
 const outDir = process.argv[2] || '.';
@@ -21,10 +22,13 @@ for (const [w, h, name] of SIZES) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36' });
   await ctx.addInitScript(() => { Element.prototype.requestPointerLock = function () { return Promise.resolve(); }; });
+  // the map repository browser: a full page of made-up maps, never the real site
+  await ctx.route('**/maps/list*', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ page: 1, pages: 2, total: MAPS.length, maps: MAPS.slice(0, 32).map((m) => ({ ...m, desc: m.desc.replace(/<[^>]*>|&#?\w+;/g, '') })) }) }));
+  await ctx.route('**/maps/thumb/*', (r) => r.fulfill({ contentType: 'image/png', body: PNG }));
   const page = await ctx.newPage();
   await page.goto(`http://localhost:${AOS_PORT}/`);
   await page.waitForTimeout(800);
-  const screens = ['s-main', 's-multi', 's-bt', 's-levels', 's-find', 's-joincode', 's-scores', 's-credits', 's-servers', 's-direct', 's-split', 's-lan', 's-host', 's-settings', 'pair-join', 'pair-host'];
+  const screens = ['s-main', 's-multi', 's-bt', 's-levels', 's-maprepo', 's-find', 's-joincode', 's-scores', 's-credits', 's-servers', 's-direct', 's-split', 's-lan', 's-host', 's-settings', 'pair-join', 'pair-host'];
   for (const id of screens) {
     await page.evaluate((id) => {
       if (id === 'pair-join') startPairing('join');

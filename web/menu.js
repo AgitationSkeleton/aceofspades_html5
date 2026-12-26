@@ -21,6 +21,7 @@ function go(id, push = true) {
   if (id === 's-lan') { $('lan-title').textContent = splitMode ? 'Splitscreen: LAN game' : 'LAN game'; startLanList(); } else stopLanList();
   if (id === 's-host') { paintHost(); fillSavedMaps(); }
   if (id === 's-levels') paintLevels();
+  if (id === 's-maprepo') loadRepo();
   if (id !== 's-pair') stopPairing();
   if (typeof LOBBY_UI !== 'undefined') LOBBY_UI.screenChanged(id);
   setTimeout(() => { const items = AOS.navItems($(id)); AOS.autoFocus(items[0], items); }, 0);
@@ -371,13 +372,19 @@ async function importLevel(files, msg) {
   if (!LEVELS.valid(vxl)) { msg(`${file.name} is not a classic .vxl map.`); return null; }
   const tomlFile = list.find((f) => /\.toml$/i.test(f.name) && f.size < 65536);
   const meta = tomlFile ? LEVELS.readToml(await tomlFile.text()) : null;
-  const name = await LEVELS.freeName(file.name.replace(/\.vxl$/i, ''));
-  await LEVELS.put(name, vxl, meta);
+  const name = await addLevel(file.name.replace(/\.vxl$/i, ''), vxl, meta);
   msg(`Imported "${name}"${LEVELS.custom(meta) ? ` (with ${LEVELS.describe(meta)})` : ''}.`);
+  return name;
+}
+// a checked .vxl into saved levels under a free name (imports and the map repository)
+async function addLevel(base, vxl, meta = null, source = null) {
+  const name = await LEVELS.freeName(base);
+  await LEVELS.put(name, vxl, meta, source);
   return name;
 }
 $('host-map').onchange = () => {
   if ($('host-map').value === 'import') { $('host-map').value = lastMap; $('host-file').value = ''; $('host-file').click(); }
+  else if ($('host-map').value === 'maprepo') { $('host-map').value = lastMap; openRepo(true); }
   else lastMap = $('host-map').value;
   randomRows();
 };
@@ -473,7 +480,8 @@ async function paintLevels() {
   let list;
   try { list = await LEVELS.list(); } catch (e) { grid.innerHTML = ''; $('levels-msg').textContent = 'This browser has no storage for levels.'; return; }
   grid.innerHTML = '';
-  if (!list.length) grid.append(el('p', 'hint', 'No saved levels yet. Save one from the pause menu during a game, or import a .vxl file.'));
+  if (!list.length) grid.append(el('p', 'hint', AOS.mapsBase() ? 'No saved levels yet. Save one from the pause menu during a game, import a .vxl file, or browse the community maps.'
+    : 'No saved levels yet. Save one from the pause menu during a game, or import a .vxl file.'));
   for (const l of list) grid.append(levelCard(l));
 }
 function levelCard(l) {
@@ -483,6 +491,8 @@ function levelCard(l) {
   const when = new Date(l.saved);
   const info = el('div', 'level-info');
   info.append(el('div', 'level-name', l.name), el('div', 'level-date', `${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`));
+  // (downloaded from the map repository: its authors, as credited there)
+  if (l.source?.site) info.append(el('div', 'level-date', `${l.source.site}${l.source.authors?.length ? ' - by ' + l.source.authors.join(', ') : ''}`));
   const btns = el('div', 'level-buttons');
   const button = (label, fn, cls = 'nav small') => { const b = el('button', cls, label); b.onclick = fn; return b; };
   const normal = () => {
@@ -524,6 +534,133 @@ function playLevel(name, kind) {
   openHost(kind);
 }
 $('levels-import').onclick = () => { $('levels-file').value = ''; $('levels-file').click(); };
+$('levels-browse').onclick = () => openRepo(false);
+
+// ---- the map repository: community maps from aos.party, through the relay's cache (server/
+// maprepo.mjs; the site sends no CORS headers). Browse and search a page at a time; a map can be
+// saved into Saved levels, played at once (it is saved too: games load maps from there), or, from
+// the host map list, picked for the game being set up.
+const REPO_SITE = 'aos.party';
+const repo = { page: 1, pages: 0, total: 0, q: '', pick: false, seq: 0, busy: false };
+// (emoji and symbols the menu font has no glyphs for)
+const plain = (s) => String(s || '').replace(/[\u{1F000}-\u{1FFFF}\u2600-\u27BF\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+function openRepo(pick) {
+  if (!AOS.mapsBase()) return;
+  repo.pick = !!pick;
+  go('s-maprepo');
+}
+function repoMsg(t) { $('repo-msg').textContent = t; }
+function paintRepoPager() {
+  $('repo-prev').disabled = repo.busy || repo.page <= 1;
+  $('repo-next').disabled = repo.busy || repo.page >= repo.pages;
+  $('repo-page').textContent = repo.pages ? `${repo.page}/${repo.pages}` : '';
+}
+async function loadRepo() {
+  const grid = $('repo-grid'), seq = ++repo.seq, base = AOS.mapsBase();
+  $('repo-title').textContent = repo.pick ? 'Choose a map' : 'Map repository';
+  $('repo-q').value = repo.q;
+  repoMsg('Loading...');
+  let data = null;
+  try {
+    const r = await fetch(`${base}/list?page=${repo.page}${repo.q ? '&q=' + encodeURIComponent(repo.q) : ''}`);
+    data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'error ' + r.status);
+  } catch (e) {
+    if (seq !== repo.seq) return;
+    grid.innerHTML = '';
+    repoMsg(`Could not load the map list (${e.message}).`);
+    paintRepoPager();
+    return;
+  }
+  if (seq !== repo.seq) return;
+  const maps = Array.isArray(data.maps) ? data.maps.slice(0, 100) : [];
+  repo.pages = Math.max(0, data.pages | 0);
+  repo.total = Math.max(0, data.total | 0);
+  grid.innerHTML = '';
+  for (const m of maps) grid.append(repoCard(m));
+  repoMsg(maps.length ? `${repo.total} map${repo.total === 1 ? '' : 's'}${repo.q ? ` match${repo.total === 1 ? 'es' : ''} "${repo.q}"` : ''}${repo.pick ? ': pick one for the game.' : '.'}`
+    : repo.q ? `No maps match "${repo.q}".` : 'No maps listed.');
+  paintRepoPager();
+  grid.scrollTop = 0;
+}
+function repoSearch() {
+  repo.q = $('repo-q').value.replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  repo.page = 1;
+  loadRepo();
+}
+$('repo-search').onclick = repoSearch;
+$('repo-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); repoSearch(); } });
+$('repo-prev').onclick = () => { if (repo.page > 1) { repo.page--; loadRepo(); } };
+$('repo-next').onclick = () => { if (repo.page < repo.pages) { repo.page++; loadRepo(); } };
+// the saved copy of a repository map, if there is one
+async function repoSaved(id) {
+  try { return (await LEVELS.list()).find((l) => l.source?.site === REPO_SITE && l.source.id === id) || null; } catch (e) { return null; }
+}
+// downloads the map into Saved levels (once: a map saved before is reused); returns its name
+async function repoFetch(m) {
+  const had = await repoSaved(m.id);
+  if (had) return { name: had.name, had: true };
+  const title = LEVELS.cleanName(plain(m.title)) || `Map ${m.id}`;
+  repoMsg(`Downloading "${title}"...`);
+  const r = await fetch(`${AOS.mapsBase()}/vxl/${m.id}`);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'error ' + r.status);
+  const vxl = await r.arrayBuffer();
+  if (!LEVELS.valid(vxl)) throw new Error('it is not a classic 512x512 .vxl map');
+  const authors = (Array.isArray(m.authors) ? m.authors : []).map(plain).filter(Boolean);
+  return { name: await addLevel(title, vxl, null, { site: REPO_SITE, id: m.id, title, authors }), had: false };
+}
+function repoCard(m) {
+  const card = el('div', 'level-card repo-card');
+  const id = Number(m.id) | 0, title = plain(m.title) || `Map ${id}`;
+  const img = document.createElement('img');
+  img.className = 'level-thumb repo-thumb'; img.alt = ''; img.loading = 'lazy';
+  if (/^[0-9A-F]{1,16}$/.test(m.thumb)) img.src = `${AOS.mapsBase()}/thumb/${m.thumb}`;
+  const info = el('div', 'level-info');
+  const name = el('div', 'level-name', title);
+  const authors = (Array.isArray(m.authors) ? m.authors : []).map(plain).filter(Boolean);
+  info.append(name, el('div', 'level-date', authors.length ? 'by ' + authors.join(', ') : '\u00a0'));
+  const desc = plain(m.desc), tags = (Array.isArray(m.tags) ? m.tags : []).map(plain).filter(Boolean);
+  if (desc) info.append(el('div', 'repo-desc', desc));
+  if (tags.length) info.append(el('div', 'repo-tags', tags.join(', ')));
+  card.title = [title, desc, tags.join(', ')].filter(Boolean).join('\n');
+  const btns = el('div', 'level-buttons');
+  const button = (label, fn, cls = 'nav small') => { const b = el('button', cls, label); b.onclick = fn; return b; };
+  // a download, then what to do with the saved level; one at a time
+  const fetchThen = (then) => async () => {
+    if (repo.busy) return;
+    repo.busy = true;
+    for (const b of document.querySelectorAll('#repo-grid button')) b.disabled = true;
+    paintRepoPager();
+    try { const got = await repoFetch({ ...m, id }); await then(got); }
+    catch (e) { repoMsg(`Could not get "${title}": ${e.message}.`); }
+    finally {
+      repo.busy = false;
+      for (const b of document.querySelectorAll('#repo-grid button')) b.disabled = false;
+      paintRepoPager();
+    }
+  };
+  const normal = () => {
+    btns.innerHTML = '';
+    if (repo.pick) {
+      btns.append(button('Use', fetchThen(({ name }) => { pendingMap = 'saved:' + name; back(); })));
+      return;
+    }
+    btns.append(
+      button('Save', fetchThen(({ name, had }) => repoMsg(had ? `Already in Saved levels as "${name}".` : `Saved "${name}" to Saved levels.`))),
+      button('Play', () => {
+        btns.innerHTML = '';
+        btns.append(button('Skirmish', fetchThen(({ name }) => playLevel(name, 'skirmish'))), button('Host', fetchThen(({ name }) => playLevel(name, 'lan'))),
+          button('Cancel', () => { normal(); btns.firstChild.focus(); }));
+        btns.firstChild.focus();
+      }),
+    );
+  };
+  normal();
+  card.append(img, info, btns);
+  return card;
+}
+// no repository through this relay (--no-map-repo): no way in
+if (!AOS.mapsBase()) { $('levels-browse').hidden = true; $('host-maprepo').remove(); }
 $('levels-file').onchange = async () => {
   const msg = (t) => { $('levels-msg').textContent = t; };
   try { await importLevel($('levels-file').files, msg); } catch (e) { msg('Could not import: ' + e.message); }
@@ -666,9 +803,15 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 let playFlags = null;   // extra settings for the game page (the screensaver's)
+// an online room's game: the address keeps the room's link (?join=CODE: lobby.js showAddress)
+function keepRoomCode(url) {
+  const code = typeof LOBBY_UI !== 'undefined' && LOBBY_UI.roomCode?.();
+  if (code && !AOS.CFG.app && !window.aosApp) { url.search = ''; url.searchParams.set('join', code); }
+}
 function startPlay(addrText, players, lan) {
   const url = new URL(location.href);
   url.search = lan ? (lan === 'host' || lan === 'paired' ? '' : '?lan=' + encodeURIComponent(lan)) : '?ip=' + encodeURIComponent(addrText);
+  keepRoomCode(url);
   history.replaceState(null, '', url);
   $('menu-screens').hidden = true;
   $('play').hidden = false;
@@ -721,6 +864,7 @@ function stopPlay() {
   frames = [];
   const url = new URL(location.href);
   url.search = '';
+  keepRoomCode(url);
   history.replaceState(null, '', url);
   $('menu-screens').hidden = false;
   if (typeof LOBBY_UI !== 'undefined' && LOBBY_UI.onPlayEnded()) return;

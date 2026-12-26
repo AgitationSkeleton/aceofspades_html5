@@ -78,7 +78,7 @@ if not exist "%BACKUP%\last-good\relay.mjs" (
 echo Rolling back to "%BACKUP%\last-good"...
 copy /y "%APPDIR%\relay.mjs" "%BACKUP%\failed-relay.mjs" >nul
 copy /y "%BACKUP%\last-good\relay.mjs" "%APPDIR%\relay.mjs" >nul
-for %%f in (lobby-core.mjs lobby-node.mjs) do if exist "%BACKUP%\last-good\%%f" copy /y "%BACKUP%\last-good\%%f" "%APPDIR%\%%f" >nul
+for %%f in (lobby-core.mjs lobby-node.mjs maprepo.mjs) do if exist "%BACKUP%\last-good\%%f" copy /y "%BACKUP%\last-good\%%f" "%APPDIR%\%%f" >nul
 robocopy "%BACKUP%\last-good\dist" "%RELAYDIR%\dist" /MIR /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 echo Copying dist\ back failed.
 call :startrelay
@@ -120,11 +120,11 @@ if errorlevel 1 exit /b 1
 call "%PM2%" save >nul
 exit /b 0
 
-rem :snapshot DIR  copies relay.mjs, lobby-node.mjs, lobby-core.mjs and dist\ into DIR
+rem :snapshot DIR  copies relay.mjs, lobby-node.mjs, lobby-core.mjs, maprepo.mjs and dist\ into DIR
 :snapshot
 mkdir "%~1" 2>nul
 copy /y "%APPDIR%\relay.mjs" "%~1\relay.mjs" >nul || exit /b 1
-for %%f in (lobby-core.mjs lobby-node.mjs) do if exist "%APPDIR%\%%f" copy /y "%APPDIR%\%%f" "%~1\%%f" >nul
+for %%f in (lobby-core.mjs lobby-node.mjs maprepo.mjs) do if exist "%APPDIR%\%%f" copy /y "%APPDIR%\%%f" "%~1\%%f" >nul
 robocopy "%RELAYDIR%\dist" "%~1\dist" /MIR /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 exit /b 1
 exit /b 0

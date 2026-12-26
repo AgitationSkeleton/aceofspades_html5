@@ -271,6 +271,20 @@ body.shell { overscroll-behavior: none; -webkit-tap-highlight-color: transparent
 @media (max-height: 500px) {
   .level-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); max-height: calc(100dvh - 130px); }
 }
+/* the map repository (aos.party): wide thumbnails, search and pages in the toolbar */
+.repo-grid { max-height: calc(100dvh - 8vh - 190px); }
+.repo-thumb { aspect-ratio: 2.1; object-fit: contain; }
+.repo-desc, .repo-tags { color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-tags { color: var(--sky); }
+.repo-page { align-self: center; white-space: nowrap; min-width: 4em; text-align: center; }
+.repo-line { margin: 0 0 6px; font-size: 14px; }
+.repo-credit a, .repo-line a { color: var(--sky); }
+#s-maprepo .toolbar input { min-width: 0; }
+@media (max-height: 500px) {
+  #s-maprepo h2 { display: none; }
+  .repo-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); max-height: calc(100dvh - 124px); }
+  .repo-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
 
 /* ---- online rooms ---- */
 .screen.wide-screen { width: min(1100px, 100%); }
@@ -375,6 +389,7 @@ canvas.head.empty { opacity: 0.45; }
   button { min-height: 44px; }
   /* (buttons inside list rows stay a little shorter, so the lists keep their density) */
   .slot-row button, .level-buttons button { min-height: 36px; min-width: 44px; }
+  .repo-grid .level-buttons button { min-height: 44px; }
   input[type=text], input[type=search], input[type=number], input[type=password], select { min-height: 44px; }
   input[type=color] { min-width: 52px; min-height: 44px; }
   .row { min-height: 44px; margin: 2px 0; }

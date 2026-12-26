@@ -25,10 +25,11 @@ A fork of [BetterSpades](https://github.com/xtreme8000/BetterSpades), by way of 
 - **The classic game**: the 0.75 protocol, models, sounds and feel, with a few quality-of-life additions: a pause menu with key binds, sensitivity, invert and field of view, and joining a server straight from a link (`?ip=host:port`).
 - **Skirmish**: an offline game against bots, in capture the flag, team deathmatch, deathmatch, Creative or Zombie Infection, with a choice of weapons, teams (up to four) and rules.
 - **Random maps**: hills, islands, valleys, archipelagos, floating islands, flatlands, cities, western towns, WW1 trenches, castles and canyons, in normal, tropical, hell (glowing lava) or snow (falling snow) themes and four sizes.
-- **Multiplayer**: online rooms with a code or a server browser; LAN games hosted in the browser, joined with a QR or text code (no internet needed); public servers through the relay.
+- **Multiplayer**: online rooms joined by code, by link (the address bar shows the room's link) or from a list; LAN games hosted in the browser, joined with a QR or text code (no internet needed); public servers through the relay.
 - **Splitscreen** for up to four players on one screen, with gamepads.
 - **Touch controls** for phones and tablets, an installable offline web app, and apps for Windows, macOS, Linux and Android.
 - **Saved levels**: save the map you are playing, export it as `.vxl` (vanilla-compatible, or with a SpadesX `.toml` for lava and snow), import your own.
+- **Community maps**: browse the [aos.party](https://aos.party) map repository from Saved levels or the host menu, and play any map in a skirmish or a room.
 - **High scores** and a screensaver that watches bots play.
 
 ## Downloads
