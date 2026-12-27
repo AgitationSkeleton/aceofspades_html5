@@ -26,7 +26,10 @@ if (!existsSync(join(dist, 'index.html')) || !existsSync(join(dist, 'game', 'aos
 const SKIP = new Set(['sw.js', 'precache.js', 'source.tar.gz', 'version.json']);
 rmSync(www, { recursive: true, force: true });
 mkdirSync(www, { recursive: true });
-cpSync(dist, www, { recursive: true, filter: (src) => !SKIP.has(basename(src)) });
+// (nor the relay's precompressed .br / .gz copies, scripts/compress.mjs: the app reads the files from
+// itself, and Android's packer takes foo.gz for a second foo and refuses the build)
+const precompressed = (src) => /\.(br|gz)$/.test(src) && existsSync(src.replace(/\.(br|gz)$/, ''));
+cpSync(dist, www, { recursive: true, filter: (src) => !SKIP.has(basename(src)) && !precompressed(src) });
 
 // config.js: the site's own (its lobby, its servers), then the relay by its full address
 let site = '';

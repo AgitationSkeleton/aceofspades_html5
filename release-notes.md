@@ -7,3 +7,4 @@
 - **Community maps:** subscribe to aos.party maps to keep them offline in Saved maps.
 - Fixes for hit registration and blood, the flag pickup range, block placement after a round, chat flinging the view, and updates no longer interrupting a game.
 - Still plays on regular 0.75 servers (piqueserver and SpadesX) as before.
+- The apps leave out the website's compressed copies of its files (the Android build had refused them).
