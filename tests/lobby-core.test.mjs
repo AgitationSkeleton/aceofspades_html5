@@ -215,7 +215,9 @@ test('random map settings: type and theme whitelisted, the same ids as web/mapge
   const r = (map) => cleanSettings({ map: { kind: 'random', seed: 7, size: 'large', ...map } }).map;
   assert.deepEqual(r({ type: 'city', theme: 'snow' }), { kind: 'random', seed: 7, size: 'large', type: 'city', theme: 'normal' });
   assert.deepEqual(r({ type: 'canyon', theme: 'hell' }), { kind: 'random', seed: 7, size: 'large', type: 'canyon', theme: 'hell' });
-  assert.deepEqual(r({ type: 'any', theme: 'random' }), { kind: 'random', seed: 7, size: 'large', type: 'classic', theme: 'normal' });
+  // (Surprise me and a random theme stay as chosen: picked as the game starts, with the seed)
+  assert.deepEqual(r({ type: 'any', theme: 'random' }), { kind: 'random', seed: 7, size: 'large', type: 'any', theme: 'random' });
+  assert.deepEqual(r({ type: 'city', theme: 'random' }), { kind: 'random', seed: 7, size: 'large', type: 'city', theme: 'normal' });
   assert.deepEqual(r({ type: { a: 1 }, theme: ['hell'] }), { kind: 'random', seed: 7, size: 'large', type: 'classic', theme: 'normal' });
   assert.deepEqual(r({}), { kind: 'random', seed: 7, size: 'large', type: 'classic', theme: 'normal' });
   const ctx = { self: null };
