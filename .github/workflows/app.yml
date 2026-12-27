@@ -91,9 +91,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # (macOS on Apple silicon: the Intel runners went without capacity for hours; the Mac app is
-        # universal either way)
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # (macOS only with the repository variable AOS_MACOS=1: this account's macOS jobs sat queued
+        # with no runner until GitHub cancelled them, three releases in a row, failing each run. The
+        # Mac app is universal when it does build.)
+        os: ${{ fromJSON(vars.AOS_MACOS == '1' && '["windows-latest","macos-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # (GitHub's macOS runners go without capacity for hours at times: the release goes out without
