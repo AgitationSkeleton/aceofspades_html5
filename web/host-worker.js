@@ -8,6 +8,8 @@
 //   (zombie: Zombie Infection; timeLimit is its round time, lmsBonus / lmsReveal its Last Man Standing options)
 //   { type: 'packet', id, bytes }   a datagram from player link `id`
 //   { type: 'stop' }
+//   { type: 'test', id, op, args: [a, b, c, d] }   (tests: host_test in hostserver/web/extras.c; the
+//   answer comes back as the log line "TEST id value")
 // Worker -> page:
 //   { type: 'ready' } | { type: 'error', message } | { type: 'stopped' }
 //   { type: 'packet', id, bytes }   a datagram to player link `id`
@@ -72,7 +74,7 @@ async function start(msg) {
     postMessage({ type: 'error', message: 'Server failed to load: ' + e.message });
     return;
   }
-  let env = null, spawns = null;
+  let env = null, spawns = null, makeMap = null;
   if (msg.map.random != null) {   // a fresh random map (mapgen/*.js): only the files its type needs
     postMessage({ type: 'log', text: 'Making a random map...' });
     importScripts('mapgen/meta.js');
@@ -88,6 +90,13 @@ async function start(msg) {
       g = self.MAPGEN.generate({ ...opts, type: 'classic', theme: 'normal' });
     }
     log(`Map: ${g.name}, ${g.ms} ms`);
+    // a new map of the same kind for each round (the host option, on unless switched off)
+    if (msg.config.rotate !== false) {
+      makeMap = () => {
+        const seed = (Math.random() * 2 ** 32) >>> 0;
+        try { return self.MAPGEN.generate({ ...opts, seed }); } catch (e) { log('Map: a new map failed (' + e.message + ')'); return null; }
+      };
+    }
     msg.map = { name: g.name, vxl: g.vxl.buffer, toml: g.toml };
     env = g.env;
     spawns = g.spawns;
@@ -119,18 +128,37 @@ async function start(msg) {
     for (let t = 0; t < 4; t++) mod.ccall('host_area', null, ['number', 'number', 'number', 'number', 'number'], [t, ...spawns[t]]);
   }
   mod.ccall('host_teams', null, ['number', 'number', 'number', 'string', 'string'],
-    [Math.max(2, Math.min(4, c.teamCount | 0 || 2)), rgbInt(c.team3?.color, [255, 0, 0]), rgbInt(c.team4?.color, [255, 230, 0]), tname(c.team3, 'Red'), tname(c.team4, 'Yellow')]);
+    [Math.max(c.mode === 'creative' ? 1 : 2, Math.min(4, c.teamCount | 0 || 2)), rgbInt(c.team3?.color, [255, 0, 0]), rgbInt(c.team4?.color, [255, 230, 0]), tname(c.team3, 'Red'), tname(c.team4, 'Yellow')]);
   // what the clients should show: snow, and lava (a glowing liquid; the map's water damage hurts)
   if (env && mod._host_env) mod.ccall('host_env', null, ['number', 'number'], [env.snow ? 1 : 0, env.lava ? 1 : 0]);
   // rules: bit 0 = guns fire while sprinting (off: vanilla), bit 1 = no block physics; Zombie Infection:
-  // bit 2 = the Last Man Standing bonus, bit 3 = the last man shows on everyone's map
-  const zombie = c.mode === 'zombie';
-  if (mod._host_rules) mod._host_rules((c.sprintFire ? 1 : 0) | (c.blockPhysics === false ? 2 : 0) | (zombie && c.lmsBonus !== false ? 4 : 0) | (zombie && c.lmsReveal !== false ? 8 : 0));
-  mod._host_extras(Math.max(0, MODES.indexOf(c.mode)), c.bots | 0, c.skill | 0 || 45, c.fragLimit | 0, c.timeLimit | 0, c.off | 0, c.friendlyFire ? 1 : 0, c.fallDamage === false ? 0 : 1);
+  // bit 2 = the Last Man Standing bonus, bit 3 = the last man shows on everyone's map; bit 4 = the 0.52
+  // rules (Ace of Spades Beta 0.52; docs/AOS-052.md), with c.v052 saying which of them (V052_* in
+  // hostserver/web/extras.h: 1 rifle damage, 2 rifle only, 4 no sprint, 8 fall damage, 16 three-hit
+  // blocks, 32 pickaxe, 64 spread, 128 ammo, 256 melee damage; none given: all but the last)
+  const zombie = c.mode === 'zombie', v052 = c.version === '0.52';
+  const v052rules = v052 ? (Number.isInteger(c.v052) ? c.v052 & 511 : 255) : 0;
+  if (mod._host_v052) mod._host_v052(v052rules);
+  if (mod._host_rules) mod._host_rules((c.sprintFire && !(v052rules & 4) ? 1 : 0) | (c.blockPhysics === false || c.mode === 'babel' ? 2 : 0) | (zombie && c.lmsBonus !== false ? 4 : 0) | (zombie && c.lmsReveal !== false ? 8 : 0) | (v052 ? 16 : 0) | (zombie && c.zombieBuild ? 32 : 0) | (c.ledge ? 64 : 0) | (c.sprintClimb ? 128 : 0));
+  mod._host_extras(Math.max(0, MODES.indexOf(c.mode)), c.bots | 0, c.skill | 0 || 45, c.fragLimit | 0, c.timeLimit | 0, (c.off | 0) | (v052rules & 2 ? 6 : 0), c.friendlyFire ? 1 : 0, c.fallDamage === false ? 0 : 1);
   for (const p of early.splice(0)) mod.hostDeliver(p.id, p.bytes);
+  // a round is over: the next one on a new map (the file the server loads is written over; its spawn
+  // areas and weather go with it), made during the 8 s between rounds
+  const nextMap = () => {
+    if (!mod._host_map_wanted || !mod._host_map_wanted()) return;
+    const g = makeMap ? makeMap() : null;
+    if (g) {
+      log(`Map: next round on ${g.name}, ${g.ms} ms`);
+      mod.FS.writeFile(`/${name}.vxl`, g.vxl);
+      mod.FS.writeFile(`/${name}.toml`, g.toml || defaultMapToml(name));
+      if (g.spawns && mod._host_area) for (let t = 0; t < 4; t++) mod.ccall('host_area', null, ['number', 'number', 'number', 'number', 'number'], [t, ...g.spawns[t]]);
+      if (mod._host_env) mod.ccall('host_env', null, ['number', 'number'], [g.env?.snow ? 1 : 0, g.env?.lava ? 1 : 0]);
+    }
+    mod._host_map_ready();
+  };
   // about 250 passes a second; the server's own clock decides what each pass does
   const tick = () => {
-    try { mod._host_tick(); } catch (e) { log('tick failed: ' + e.message); }
+    try { mod._host_tick(); nextMap(); } catch (e) { log('tick failed: ' + e.message); }
     tickTimer = setTimeout(tick, 4);
   };
   tick();
@@ -144,6 +172,9 @@ onmessage = (ev) => {
     const bytes = m.bytes instanceof Uint8Array ? m.bytes : new Uint8Array(m.bytes);
     if (mod?.hostDeliver) mod.hostDeliver(m.id, bytes);
     else if (early.length < 256) early.push({ id: m.id, bytes });
+  } else if (m.type === 'test' && mod?._host_test) {   // (tests/botpath.mjs: set-ups and readings, answered in the log)
+    const a = (m.args || []).map((v) => v | 0);
+    postMessage({ type: 'log', text: `TEST ${m.id | 0} ${mod._host_test(m.op | 0, a[0] | 0, a[1] | 0, a[2] | 0, a[3] | 0)}` });
   } else if (m.type === 'start' && !mod) {
     start(m);
   } else if (m.type === 'stop') {

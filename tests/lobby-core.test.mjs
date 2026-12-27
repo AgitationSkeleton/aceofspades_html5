@@ -146,6 +146,56 @@ test('settings are clamped', () => {
   assert.deepEqual(s.teams[0].color, [255, 0, 0]);
 });
 
+test('version: 0.75 by default, 0.52 kept (rifle only), anything else 0.75; rooms list it', () => {
+  assert.equal(cleanSettings({}).version, '0.75');
+  assert.equal(cleanSettings({ version: '0.75' }).version, '0.75');
+  for (const v of ['0.76', '1.0', 52, null, { toString: () => '0.52' }, ['0.52'], '0.52 ']) assert.equal(cleanSettings({ version: v }).version, '0.75');
+  const old = cleanSettings({ version: '0.52', off: 0 });
+  assert.equal(old.version, '0.52');
+  assert.equal(old.off, 6);   // (0.52's only gun is the rifle: SMG and shotgun off)
+  assert.equal(cleanSettings({ version: '0.52', off: 33 }).off, 39);
+  assert.equal(cleanSettings({ version: '0.75', off: 0 }).off, 0);
+  assert.equal(cleanSettings({ version: '0.52', sprintFire: true }).sprintFire, false);   // (no sprint in 0.52)
+  assert.equal(cleanSettings({ version: '0.75', sprintFire: true }).sprintFire, true);
+  // an update without a version (an older page) keeps the room's; a new one replaces it
+  assert.equal(cleanSettings({ name: 'x' }, old).version, '0.52');
+  assert.equal(cleanSettings({ version: '0.75' }, old).version, '0.75');
+  const r = make();
+  const h = join(r, 'H', { hostKey: 'k'.repeat(24) });
+  assert.equal(r.entry().version, '0.75');
+  r.message(h.st, { t: 'settings', settings: { ...r.settings, version: '0.52' } });
+  assert.equal(r.settings.version, '0.52');
+  assert.equal(r.entry().version, '0.52');
+  const l = new LobbyList({ now });
+  l.update('AAAAA', r.entry());
+  l.update('BBBBB', { name: 'Other', hostName: 'B', mode: 'ctf', map: 'M', players: 0, created: 3 });
+  assert.equal(l.list('0.52').length, 1);
+  assert.equal(l.list('0.52')[0].version, '0.52');
+  assert.equal(l.list('0.75')[0].name, 'Other');   // (no version: a 0.75 room)
+});
+
+test('0.52 rules (v052): all but melee damage by default, checked, kept by older pages, 0 in 0.75; the ticks decide rifle only and sprint', () => {
+  assert.equal(cleanSettings({ version: '0.52' }).v052, 255);
+  assert.equal(cleanSettings({ version: '0.75', v052: 511 }).v052, 0);
+  assert.equal(cleanSettings({ version: '0.52', v052: 511 }).v052, 511);
+  assert.equal(cleanSettings({ version: '0.52', v052: 99999 }).v052, 511);
+  assert.equal(cleanSettings({ version: '0.52', v052: -4 }).v052, 0);
+  assert.equal(cleanSettings({ version: '0.52', v052: 'x' }).v052, 255);
+  assert.equal(cleanSettings({ version: '0.52', v052: 0 }).v052, 0);
+  // rifle only (2) off: the SMG and shotgun stay; no sprint (4) off: fire while sprinting may stay
+  assert.equal(cleanSettings({ version: '0.52', v052: 255 - 2, off: 0 }).off, 0);
+  assert.equal(cleanSettings({ version: '0.52', v052: 255 - 4, sprintFire: true }).sprintFire, true);
+  assert.equal(cleanSettings({ version: '0.52', v052: 255, sprintFire: true }).sprintFire, false);
+  // an update without v052 (an older page) keeps the room's
+  const old = cleanSettings({ version: '0.52', v052: 256 + 1 });
+  assert.equal(cleanSettings({ version: '0.52' }, old).v052, 257);
+  const r = make();
+  const h = join(r, 'H', { hostKey: 'k'.repeat(24) });
+  r.message(h.st, { t: 'settings', settings: { ...r.settings, version: '0.52', v052: 300 } });
+  assert.equal(r.settings.v052, 300);
+  assert.equal(r.entry().v052, 300);
+});
+
 test('Zombie Infection settings: two teams, the Zombies in gray by default, Last Man Standing options', () => {
   const s = cleanSettings({ mode: 'zombie', teamCount: 4, timeLimit: 3, lmsReveal: false });
   assert.equal(s.mode, 'zombie');

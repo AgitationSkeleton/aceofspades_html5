@@ -62,6 +62,7 @@ enum window_keys {
 	WINDOW_KEY_TOOL2,
 	WINDOW_KEY_TOOL3,
 	WINDOW_KEY_TOOL4,
+	WINDOW_KEY_TOOL5,   // (the pickaxe, in 0.52 games with it)
 	WINDOW_KEY_PICKCOLOR,
 	WINDOW_KEY_CHAT,
 	WINDOW_KEY_F1,

@@ -6,7 +6,11 @@ void set_default_player_ammo(player_t* player)
 {
     switch (player->weapon) {
         case WEAPON_RIFLE:
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the 0.52 rules: 10 + 40
+            player->weapon_reserve  = EXTRAS_RIFLE_RESERVE;
+#else
             player->weapon_reserve  = 50;
+#endif
             player->weapon_clip     = 10;
             player->default_clip    = RIFLE_DEFAULT_CLIP;
             player->default_reserve = RIFLE_DEFAULT_RESERVE;
@@ -30,7 +34,11 @@ void set_default_player_ammo_reserve(player_t* player)
 {
     switch (player->weapon) {
         case WEAPON_RIFLE:
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the 0.52 rules: 10 + 40
+            player->weapon_reserve = EXTRAS_RIFLE_RESERVE;
+#else
             player->weapon_reserve = 50;
+#endif
             break;
         case WEAPON_SMG:
             player->weapon_reserve = 120;

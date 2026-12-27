@@ -41,6 +41,7 @@ rm -rf dist
 mkdir -p dist/game
 cp -r web/* dist/
 cp build-wasm/game/aos.js build-wasm/game/aos.wasm build-wasm/game/aos.data dist/game/
+node "$ROOT/scripts/patch-glemu.mjs" dist/game/aos.js   # (fixes to Emscripten's GL emulation)
 mkdir -p dist/host/maps
 cp build-wasm/host/host.js build-wasm/host/host.wasm dist/host/
 cp hostserver/spadesx/Resources/maps/*/*.vxl hostserver/spadesx/Resources/maps/*/*.toml dist/host/maps/
@@ -49,15 +50,20 @@ mkdir -p dist/assets
 cp resources/fonts/Fixedsys.ttf resources/fonts/Terminal.ttf dist/assets/
 cp build-wasm/cmake/assets/png/splash.png dist/assets/ 2>/dev/null || true
 mkdir -p dist/assets/kv6 && cp build-wasm/cmake/assets/kv6/player{head,torso,arms,leg,dead}.kv6 build-wasm/cmake/assets/kv6/{semi,smg,shotgun,spade,block,grenade}.kv6 dist/assets/kv6/ 2>/dev/null || true
+# (Beta 0.52's pickaxe, for its icon in the host's 0.52 rules: resources/kv6/052)
+cp resources/kv6/052/pickaxe.kv6 dist/assets/kv6/
 # licence texts for the Credits screen (dist/licenses)
 node "$ROOT/scripts/licenses.mjs" "$(cd "$EMSDK" && (pwd -W 2>/dev/null || pwd))"
 # the source code the site is built from (GPL-3.0: offered from the Credits screen); the committed
 # tree, without this deployment's own settings (export-ignore in .gitattributes)
 git -C "$ROOT" archive --format=tar.gz --prefix=aceofspades-html5/ -o "$ROOT/dist/source.tar.gz" HEAD
-# the offline copy: every file, and a version from their contents (web/sw.js)
-( cd dist && find . -type f ! -name precache.js ! -name '*.map' ! -name source.tar.gz | sed 's|^\./||' | sort > ../build-wasm/precache.list
+# the offline copy: every file, and a version from their contents (web/sw.js); not the compressed
+# copies (the same files, sent compressed by the relay)
+( cd dist && find . -type f ! -name precache.js ! -name '*.map' ! -name '*.gz' ! -name '*.br' | sed 's|^\./||' | sort > ../build-wasm/precache.list
   BUILD=$(cat $(cat ../build-wasm/precache.list) | sha1sum | cut -c1-12)
   { echo "self.AOS_BUILD = '$BUILD';"; echo "self.AOS_FILES = ['./',"; sed "s|.*|  '&',|" ../build-wasm/precache.list; echo "];"; } > precache.js
   # (for anything that wants the deployed build without the service worker: never cached)
   echo "{\"build\": \"$BUILD\"}" > version.json )
+# Brotli and gzip copies of the bigger files, which the relay sends when the browser takes them
+node "$ROOT/scripts/compress.mjs" "$ROOT/dist"
 echo "built: $ROOT/dist"

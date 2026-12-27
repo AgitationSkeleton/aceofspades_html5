@@ -5,7 +5,12 @@
 'use strict';
 
 const LOBBY_UI = (() => {
-  const MODE_NAMES = { ctf: 'Capture the flag', tdm: 'Team deathmatch', dm: 'Deathmatch', babel: 'Babel', creative: 'Creative', zombie: 'Zombie Infection' };
+  // a random map's choices as the room shows them (the seed, and Surprise me, are picked as it starts)
+  function randomLabel(m) {
+    if (m.type === 'any') return 'Surprise me' + (m.theme === 'random' ? ', any theme' : m.theme && m.theme !== 'normal' ? ` (${m.theme})` : '');
+    return m.theme === 'random' && MAPMETA.byId[m.type]?.themed ? MAPMETA.label(m.type, 'normal') + ', any theme' : MAPMETA.label(m.type, m.theme);
+  }
+  const MODE_NAMES = { ctf: 'Capture the flag', tdm: 'Team deathmatch', dm: 'Free-for-all deathmatch', babel: 'Babel', creative: 'Creative', zombie: 'Zombie Infection' };
   const FINAL = { 4001: 'Wrong password.', 4002: 'That room is full.', 4003: 'You were kicked from the room.', 4005: 'Room not found.', 4007: 'Too many tries. Wait a minute.', 4008: 'The room did not answer.' };
 
   const base = () => AOS.lobbyBase();
@@ -42,7 +47,11 @@ const LOBBY_UI = (() => {
 
   function connect(code, opts = {}) {
     if (session) leave(true);
-    session = { code, hostKey: opts.hostKey || '', password: opts.password || '', tries: 0, token: '', room: null };
+    // (the room's token kept for this tab: a page reload takes back the same place instead of
+    // joining again as a copy of yourself)
+    let token = '';
+    try { token = sessionStorage.getItem('aos.roomToken.' + code) || ''; } catch (e) { /* no storage */ }
+    session = { code, hostKey: opts.hostKey || '', password: opts.password || '', tries: 0, token, room: null };
     open();
   }
   function open() {
@@ -81,6 +90,7 @@ const LOBBY_UI = (() => {
     const s = session;
     if (!s) return;
     s.closing = true;
+    try { sessionStorage.removeItem('aos.roomToken.' + s.code); } catch (e) { /* no storage */ }
     send({ t: 'leave' });
     try { s.ws?.close(); } catch (e) { /* closed */ }
     session = null;
@@ -97,6 +107,8 @@ const LOBBY_UI = (() => {
     switch (m.t) {
       case 'welcome':
         s.you = m.you; s.token = m.token; s.room = m.room; s.tries = 0; s.hostKey = '';
+        setTimeout(sendNet, 500);
+        try { sessionStorage.setItem('aos.roomToken.' + s.code, m.token); } catch (e) { /* no storage */ }
         $('room-log').innerHTML = '';
         status('');
         showAddress(m.room?.code || s.code);
@@ -144,7 +156,10 @@ const LOBBY_UI = (() => {
     }
     send({ t: 'live', game: host.code });
     status('');
+    // (the host's team from the room too, and the room's game: no pausing Ready menu)
+    playFlags = { room: '1', ...(teamFlag() || {}) };
     lanPlayHost();
+    playFlags = null;
   }
   async function memberStart(game) {
     if (!$('play').hidden) return;
@@ -155,14 +170,14 @@ const LOBBY_UI = (() => {
     if (lanSession?.kind === 'join') lanSession.join.stop();
     lanSession = { kind: 'join', join: j, code: game };
     status('');
-    playFlags = teamFlag();
+    playFlags = { room: '1', ...(teamFlag() || {}) };
     startPlay('lan:32887', [{ slot: 1, device: 'any' }], game);
     playFlags = null;
   }
   // the team picked in the room goes into the game (play.js presses it on the team screen)
   function teamFlag() {
     const r = session?.room;
-    if (!r || !r.settings.teamCount) return null;
+    if (!r || !r.settings.teamCount || r.settings.mode === 'zombie') return null;
     const slot = r.slots.find((x) => x.member === session.you);
     return slot && slot.team != null ? { team: String(slot.team) } : null;
   }
@@ -170,9 +185,11 @@ const LOBBY_UI = (() => {
   function onPlayEnded() {
     if (!session) return false;
     if (lanSession?.kind === 'host' && lanSession.host.opts.kind === 'online') {
-      // the host leaving the game ends it for everyone
-      lanSession.host.stop(); lanSession = null;
-      send({ t: 'ended' });
+      // The host leaving the game view no longer ends it for everyone (a dropped view, a tab in the
+      // background, Esc > Disconnect all did): the game goes on; Rejoin game, or End game stops it.
+      // Only a server that has stopped by itself ends the game here.
+      if (lanSession.host.ready) status('The game goes on for the others: Rejoin game, or End game to stop it.');
+      else { lanSession.host.stop(); lanSession = null; send({ t: 'ended' }); }
     } else if (lanSession?.kind === 'join') { lanSession.join.stop(); lanSession = null; }
     go('s-room', false);
     paint();
@@ -243,22 +260,35 @@ const LOBBY_UI = (() => {
         for (const x of r.slots.filter((y) => y.team === t)) col.append(slotRow(x, r));
         cols.append(col);
       }
+      // the open places go to the shortest columns, so the teams come out even
+      const lists = [...cols.children];
+      for (let i = 0; i < open; i++) {
+        const c = lists.reduce((a, b) => (b.children.length < a.children.length ? b : a));
+        c.append(slotRow({ kind: 'empty', color: [70, 70, 70] }, r));
+      }
       box.append(cols);
-    } else for (const x of r.slots) box.append(slotRow(x, r));
-    for (let i = 0; i < open; i++) box.append(slotRow({ kind: 'empty', color: [70, 70, 70] }, r));
+    } else {
+      for (const x of r.slots) box.append(slotRow(x, r));
+      for (let i = 0; i < open; i++) box.append(slotRow({ kind: 'empty', color: [70, 70, 70] }, r));
+    }
     // settings
     const lines = [
-      MODE_NAMES[st.mode] || st.mode,
-      `Map: ${st.map.kind === 'random' ? `Random ${MAPMETA.label(st.map.type, st.map.theme)} #${(st.map.seed >>> 0).toString(16).toUpperCase().slice(0, 4)}, ${st.map.size || 'huge'}` : st.map.name}`,
+      `${MODE_NAMES[st.mode] || st.mode} · ${verText(st.version)}`,
+      st.version === '0.52' ? `0.52 rules: ${v052Text(st.v052 ?? 255)}` : '',
+      `Map: ${st.map.kind === 'random' ? `Random ${randomLabel(st.map)}, ${st.map.size || 'huge'}` : st.map.name}`,
       st.mode === 'ctf' || st.mode === 'babel' ? `Captures to win: ${st.capLimit}` : st.mode === 'creative' || st.mode === 'zombie' ? '' : `Frag limit: ${st.fragLimit || 'none'}`,
       st.mode === 'creative' ? '' : st.mode === 'zombie' ? `Round time: ${st.timeLimit || 5} min` : `Time limit: ${st.timeLimit ? st.timeLimit + ' min' : 'none'}`,
       st.mode === 'zombie' ? `Last Man Standing: ${[st.lmsBonus !== false && 'bonus', st.lmsReveal !== false && 'revealed'].filter(Boolean).join(', ') || 'no bonus'}` : '',
+      st.mode === 'zombie' ? `Zombies can build: ${st.zombieBuild ? 'yes' : 'no'}` : '',
+      st.map.kind === 'random' ? `New map each round: ${st.rotate !== false ? 'yes' : 'no'}` : '',
+      st.ledge ? 'Crouch keeps you on ledges' : '',
+      st.sprintClimb ? 'Climb while sprinting' : '',
       `Bots: ${st.bots || 'none'}`,
       `Weapons: ${weaponsText(st.off)}`,
       st.teamCount && st.mode !== 'creative' && st.mode !== 'zombie' ? `Friendly fire: ${st.friendlyFire ? 'on' : 'off'}` : '',
       st.mode !== 'creative' ? `Fall damage: ${st.fallDamage === false ? 'off' : 'on'}` : '',
       st.mode !== 'creative' && st.sprintFire ? 'Fire while sprinting: on' : '',
-      st.blockPhysics === false ? 'Block physics: off' : '',
+      st.blockPhysics === false && st.mode !== 'babel' ? 'Block physics: off' : '',   // (Babel: always off)
       `Privacy: ${r.access === 'password' ? 'password' : r.access === 'invite' ? 'invite only' : 'public'}${amHost() && r.password ? ` (${r.password})` : ''}`,
     ].filter(Boolean);
     const sb = $('room-settings');
@@ -267,18 +297,27 @@ const LOBBY_UI = (() => {
     // buttons
     const host = amHost(), mine = me();
     $('room-edit').hidden = !host || r.phase !== 'lobby';
-    $('room-team').hidden = !st.teamCount;
+    $('room-team').hidden = !(st.teamCount > 1) || st.mode === 'zombie';   // (Zombie Infection: the game picks who turns)
     const myTeam = mine?.team;
     $('room-team').textContent = `Team: ${myTeam == null ? 'Auto' : st.teams[myTeam].name}`;
     const go_ = $('room-go');
     go_.disabled = false;
-    if (r.phase === 'playing') go_.textContent = host ? 'Play' : 'Join game';
+    $('room-end').hidden = !(host && r.phase === 'playing');
+    if (r.phase === 'playing') go_.textContent = host ? 'Rejoin game' : 'Join game';
     else if (r.phase === 'starting') { go_.textContent = 'Starting...'; go_.disabled = true; }
     else if (host) {
       go_.textContent = 'Start';
       go_.disabled = st.readyUp && r.waiting > 0;
       if (!$('room-status').textContent || /^Waiting/.test($('room-status').textContent)) status(go_.disabled ? `Waiting for ${r.waiting} to be ready.` : '');
     } else go_.textContent = mine?.ready ? 'Not ready' : 'Ready';
+  }
+  // the game version a room plays (0.52: the 2011 beta's rules)
+  const verText = (v) => (v === '0.52' ? 'v0.52' : 'v0.75');
+  // which 0.52 rules a room plays (V052_* in hostserver/web/extras.h)
+  function v052Text(m) {
+    const names = [[1, 'rifle damage'], [2, 'rifle only'], [4, 'no sprint'], [8, 'fall damage'], [16, '3-hit blocks'], [32, 'pickaxe'], [64, 'spread'], [128, 'ammo'], [256, 'melee damage']];
+    const on = names.filter(([b]) => m & b).map(([, n]) => n);
+    return on.length ? on.join(', ') : 'none';
   }
   function weaponsText(off) {
     if (!off) return 'all';
@@ -291,12 +330,21 @@ const LOBBY_UI = (() => {
     const r = session?.room;
     if (!r) return;
     if (r.phase === 'playing') {
-      if (amHost()) { if (lanSession?.kind === 'host' && lanSession.host.ready) lanPlayHost(); }
+      if (amHost()) {
+        if (lanSession?.kind === 'host' && lanSession.host.ready) { playFlags = { room: '1' }; lanPlayHost(); playFlags = null; }
+      }
       else if (session.game) memberStart(session.game);
       return;
     }
     if (amHost()) send({ t: 'start' });
     else send({ t: 'ready', ready: !me()?.ready });
+  };
+  // the host ends the game for everyone (leaving the game view no longer does)
+  $('room-end').onclick = () => {
+    if (!amHost()) return;
+    if (lanSession?.kind === 'host' && lanSession.host.opts.kind === 'online') { lanSession.host.stop(); lanSession = null; }
+    send({ t: 'ended' });
+    status('');
   };
   $('room-team').onclick = () => {
     const r = session?.room;
@@ -324,6 +372,8 @@ const LOBBY_UI = (() => {
       const st = room.settings;
       $('host-name').value = st.name;
       $('host-mode').value = st.mode;
+      $('host-version').value = st.version === '0.52' ? '0.52' : '0.75';
+      if (st.version === '0.52') for (const b of $('s-host').querySelectorAll('[data-v052]')) b.checked = !!((st.v052 ?? 255) & Number(b.dataset.v052));
       $('host-caps').value = st.capLimit; $('host-frags').value = st.fragLimit; $('host-time').value = st.timeLimit;
       $('host-bots').value = String(st.bots); $('host-skill').value = String(st.skill);
       $('host-ff').checked = st.friendlyFire;
@@ -332,6 +382,10 @@ const LOBBY_UI = (() => {
       $('host-blockphys').checked = st.blockPhysics !== false;
       $('host-lmsbonus').checked = st.lmsBonus !== false;
       $('host-lmsreveal').checked = st.lmsReveal !== false;
+      $('host-zbuild').checked = !!st.zombieBuild;
+      $('host-rotate').checked = st.rotate !== false;
+      $('host-ledge').checked = !!st.ledge;
+      $('host-sprintclimb').checked = !!st.sprintClimb;
       $('host-teams').value = String(Math.max(2, st.teamCount || 2));
       const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
       st.teams.forEach((t, i) => { $(`host-t${i + 1}name`).value = t.name; $(`host-t${i + 1}color`).value = hex(t.color); });
@@ -339,18 +393,15 @@ const LOBBY_UI = (() => {
       $('host-access').value = room.access; $('host-pass').value = room.password || '';
       if (st.map.kind === 'random') {
         $('host-size').value = st.map.size || 'huge';
-        $('host-type').value = MAPMETA.byId[st.map.type] ? st.map.type : 'classic';
-        $('host-theme').value = MAPMETA.themeIds.includes(st.map.theme) ? st.map.theme : 'normal';
+        $('host-type').value = st.map.type === 'any' || MAPMETA.byId[st.map.type] ? st.map.type : 'classic';
+        $('host-theme').value = st.map.theme === 'random' || MAPMETA.themeIds.includes(st.map.theme) ? st.map.theme : 'normal';
       }
       pendingMap = st.map.kind === 'random' ? 'random' : st.map.kind === 'saved' ? 'saved:' + st.map.name : st.map.name;
-      keepSeed = st.map.kind === 'random' ? st.map.seed : null;
-    } else keepSeed = null;
+    }
     openHost('online');
   }
-  let keepSeed = null;   // (editing a room keeps its random map unless another map is picked)
   async function fromForm() {
     const st = formSettings();
-    if (st.map.kind === 'random' && keepSeed != null) st.map.seed = keepSeed;
     const access = $('host-access').value, password = $('host-pass').value.trim();
     if (access === 'password' && !password) { $('host-status').textContent = 'Type a password.'; return; }
     saveHost();
@@ -389,19 +440,26 @@ const LOBBY_UI = (() => {
 
   // ---- Find game ----
   let findTimer = 0;
+  // this page's round trip to the game relay (measured now and then): rooms' ping estimate
+  let myRtt = null, myRttAt = 0;
   async function refreshFind() {
     const box = $('find-list');
+    if (Date.now() - myRttAt > 30000) { myRttAt = Date.now(); AOS.relayRtt().then((v) => { if (v != null) myRtt = v; }); }
     let rooms;
     try { rooms = (await api('/lobby/list?q=' + encodeURIComponent($('find-q').value))).rooms; } catch (e) { box.innerHTML = ''; box.append(el('p', 'hint', 'Could not reach the lobby server.')); return; }
     if (screen !== 's-find') return;
     const focused = document.activeElement?.dataset?.code;
     box.innerHTML = '';
-    if (!rooms.length) { box.append(el('p', 'hint', 'No games right now. Host one!')); return; }
+    // the version filter (rooms from before versions were kept are 0.75)
+    const want = $('find-ver').value, all = rooms.length;
+    rooms = rooms.filter((r) => want === 'all' || (r.version === '0.52' ? '0.52' : '0.75') === want);
+    if (!rooms.length) { box.append(el('p', 'hint', all ? `No ${want} games right now.` : 'No games right now. Host one!')); return; }
     for (const r of rooms) {
       const b = el('button', 'room-row nav');
       b.dataset.code = r.code;
       const top = el('div', 'rr-top');
-      top.append(el('span', 'rr-name', r.name), el('span', 'rr-count', `${r.players}/${r.maxPlayers}`));
+      const ver = el('span', 'rr-ver' + (r.version === '0.52' ? ' old' : ''), verText(r.version));
+      top.append(el('span', 'rr-name', r.name), ver, el('span', 'rr-count', `${r.players}/${r.maxPlayers}`));
       const icons = el('div', 'rr-icons');
       let lastTeam = null;
       for (const [kind, team, c] of r.icons.slice(0, 24)) {
@@ -411,6 +469,8 @@ const LOBBY_UI = (() => {
       }
       const tags = [MODE_NAMES[r.mode] || r.mode, r.map, `host ${r.hostName}`];
       if (r.bots) tags.push(`${r.bots} bots`);
+      // ping: the route through the relay (yours to it plus the host's); a direct link is often faster
+      if (r.hostRtt != null && myRtt != null) tags.push(`~${r.hostRtt + myRtt} ms`);
       if (r.phase === 'playing') tags.push('IN GAME');
       if (r.access === 'password') tags.push('PASSWORD');
       b.append(top, icons, el('div', 'rr-info', tags.join(' · ')));
@@ -423,6 +483,8 @@ const LOBBY_UI = (() => {
     }
   }
   $('find-refresh').onclick = refreshFind;
+  $('find-ver').value = ['all', '0.75', '0.52'].includes(localStorage.getItem('aos.findVersion')) ? localStorage.getItem('aos.findVersion') : 'all';
+  $('find-ver').onchange = () => { localStorage.setItem('aos.findVersion', $('find-ver').value); refreshFind(); };
   let findQ = 0;
   $('find-q').oninput = () => { clearTimeout(findQ); findQ = setTimeout(refreshFind, 300); };
   // ---- High scores ----
@@ -456,6 +518,9 @@ const LOBBY_UI = (() => {
   if (!base()) for (const b of document.querySelectorAll('[data-lobby]')) b.remove();
   // keep the connection alive (the room drops members silent for a minute)
   setInterval(() => { if (session?.room) send({ t: 'ping' }); }, 20000);
+  // the host tells the room its round trip to the game relay, for Find game's ping estimate
+  async function sendNet() { if (session?.room && amHost()) { const rtt = await AOS.relayRtt(); if (rtt != null) send({ t: 'net', rtt }); } }
+  setInterval(sendNet, 30000);
   // ?join=CODE opens the room
   const joinParam = AOS.params.get('join');
   // (gone from the address until the room lets us in: the welcome puts it back, and a refused join

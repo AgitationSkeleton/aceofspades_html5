@@ -87,7 +87,11 @@ void receive_block_action(server_t* server, player_t* player, stream_t* data)
     if (player->id != received_id) {
         LOG_WARNING("Assigned ID: %d doesnt match sent ID: %d in block action packet", player->id, received_id);
     }
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the "fire while sprinting" rule covers digging and building too
+    if (!(player->can_build && server->global_ab) || (player->sprinting && !extras_sprint_fire())) {
+#else
     if (!(player->can_build && server->global_ab) || player->sprinting) {
+#endif
         return;
     }
     uint8_t    action_type   = stream_read_u8(data);
@@ -96,16 +100,24 @@ void receive_block_action(server_t* server, player_t* player, stream_t* data)
     uint32_t   Z             = stream_read_u32(data);
 #ifdef __EMSCRIPTEN__ // AOS_EXTRAS
     if ((action_type == 0 && !extras_allow(player, ALLOW_BLOCKS)) ||
-        (player->item == TOOL_SPADE && !extras_allow(player, ALLOW_SPADE)) ||
+        ((player->item == TOOL_SPADE || player->item == EX_TOOL_PICKAXE) && !extras_allow(player, ALLOW_SPADE)) ||
         (player->item == TOOL_GUN && !extras_allow(player, ALLOW_GUN_HIT)))
     {
         return;
     }
 #endif
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: a player placing a block holds the block tool, whatever a lost
+    // or unsent tool change left here (after a round restart it said "gun" and every block was refused)
+    if (player->peer && action_type == 0 && player->item != TOOL_BLOCK)
+        player->item = TOOL_BLOCK;
+#endif
     vector3i_t vector_block  = {X, Y, Z};
     vector3f_t vectorf_block = {(float) X, (float) Y, (float) Z};
     vector3f_t player_vector = player->movement.position;
     if (!((player->item == TOOL_SPADE && (action_type == 1 || action_type == 2)) ||
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: Beta 0.52's pickaxe breaks one block at a time (0.52 games with it)
+          (player->item == EX_TOOL_PICKAXE && extras_v052_rule(V052_PICKAXE) && action_type == 1) ||
+#endif
           (player->item == TOOL_BLOCK && action_type == 0) || (player->item == TOOL_GUN && action_type == 1)))
     {
         LOG_WARNING("Player %s (#%hhu) may be using BlockExploit with Item: %d and Action: %d",

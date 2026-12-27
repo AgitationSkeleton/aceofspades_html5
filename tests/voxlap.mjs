@@ -7,7 +7,7 @@ const AOS_PORT = process.env.AOS_PORT || '8791';   // (the dev relay's port)
 const out = process.argv[2] || 'voxlap';
 const browser = await chromium.launch({
   headless: true,
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+  args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist']), '--autoplay-policy=no-user-gesture-required'],
 });
 const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
 await page.context().addInitScript(() => {

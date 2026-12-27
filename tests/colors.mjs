@@ -5,7 +5,7 @@ const AOS_PORT = process.env.AOS_PORT || '8791';   // (the dev relay's port)
 
 const url = process.argv[2] || `http://localhost:${AOS_PORT}/?ip=127.0.0.1:32899`;
 const out = process.argv[3] || '.';
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
 // never lock the real mouse: headless Chrome on Windows can clip the desktop cursor
 await page.context().addInitScript(() => {

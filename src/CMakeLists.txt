@@ -207,7 +207,7 @@ if(EMSCRIPTEN)
 	set(ASSETS ${CMAKE_BINARY_DIR}/assets)
 	file(REMOVE_RECURSE ${ASSETS})
 	file(COPY ${BetterSpades_SOURCE_DIR}/resources/ DESTINATION ${ASSETS}
-		PATTERN "config.ini" EXCLUDE PATTERN "icon.*" EXCLUDE)
+		PATTERN "config.ini" EXCLUDE REGEX "/resources/icon\\.[^/]*$" EXCLUDE)   # (the app icon only: png/052/icon.png is 0.52's map mark)
 	if(EXISTS ${BetterSpades_SOURCE_DIR}/bsresources.zip)
 		file(ARCHIVE_EXTRACT INPUT ${BetterSpades_SOURCE_DIR}/bsresources.zip DESTINATION ${ASSETS})
 	else()
@@ -244,6 +244,11 @@ if(EMSCRIPTEN)
 		-sEXIT_RUNTIME=0
 		-sEXPORTED_RUNTIME_METHODS=['FS','callMain','ccall','HEAP32']
 		-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']
+		# (Emscripten's default list, plus GL_MAX_TEXTURE_IMAGE_UNITS: play.js has the GL emulation
+		# keep 2 texture units, not up to 28; it walks all of them for every draw call)
+		-sINCOMING_MODULE_JS_API=['ENVIRONMENT','arguments','canvas','dynamicLibraries','elementPointerLock','instantiateWasm','locateFile','monitorRunDependencies','noExitRuntime','noInitialRun','onAbort','onExit','onRuntimeInitialized','postRun','preInit','preRun','print','printErr','setStatus','statusMessage','stderr','stdin','stdout','thisProgram','wasm','websocket','GL_MAX_TEXTURE_IMAGE_UNITS']
+		# (build-wasm/game/aos.js.symbols: wasm function numbers to names, for reading CPU profiles)
+		--emit-symbol-map
 		--preload-file ${CMAKE_BINARY_DIR}/assets@/
 		--js-library ${BetterSpades_SOURCE_DIR}/src/web/library_relay.js
 		-lopenal

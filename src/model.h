@@ -65,6 +65,7 @@ extern struct kv6_t model_semi;
 extern struct kv6_t model_smg;
 extern struct kv6_t model_shotgun;
 extern struct kv6_t model_spade;
+extern struct kv6_t model_pickaxe;
 extern struct kv6_t model_block;
 extern struct kv6_t model_grenade;
 

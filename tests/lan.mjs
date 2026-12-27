@@ -9,7 +9,7 @@ const base = `http://localhost:${AOS_PORT}/`;
 const ok = (name, cond) => console.log(`${cond ? 'PASS' : 'FAIL'} ${name}`);
 const browser = await chromium.launch({
   headless: true,
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+  args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist']), '--autoplay-policy=no-user-gesture-required'],
 });
 async function newPage(name) {
   const ctx = await browser.newContext({ viewport: { width: 900, height: 560 } });

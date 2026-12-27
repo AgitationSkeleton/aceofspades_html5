@@ -26,7 +26,4 @@ Desktop.ini
 
 # the map the LAN host ships with (scripts/build.sh copies it)
 !hostserver/spadesx/Resources/maps/**/*.vxl
-
-# local settings
-/server/deploy-windows/relay-settings.local.bat
-/server/worker/.dev.vars
+/v052-look052.png

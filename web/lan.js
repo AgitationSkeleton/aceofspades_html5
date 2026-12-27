@@ -132,7 +132,7 @@ const LAN = (() => {
           if (m.type === 'packet') this.links.get(m.id)?.onpacket?.(m.bytes);
           else if (m.type === 'ready') { this.ready = true; this.mapName = m.map; if (!this.opts.private) this.openRoom(); resolve(this); this.changed(); }
           else if (m.type === 'error') { this.error = m.message; reject(new Error(m.message)); this.changed(); }
-          else if (m.type === 'status') { this.players = m.players; this.bots = m.bots || 0; this.sendInfo(); this.changed(); }
+          else if (m.type === 'status') { this.players = m.players; this.bots = m.bots || 0; if (m.running === false) this.ready = false; this.sendInfo(); this.changed(); }
           else if (m.type === 'log') console.log('[host]', m.text);
         };
         this.worker.onerror = (e) => { this.error = 'The server failed: ' + (e.message || 'error'); reject(new Error(this.error)); this.changed(); };

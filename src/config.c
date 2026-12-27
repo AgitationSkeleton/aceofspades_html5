@@ -168,6 +168,15 @@ static int config_read_key(void* user, const char* section, const char* name, co
 			settings.player_arms = atoi(value);
 		}
 #ifdef __EMSCRIPTEN__
+		// browser build: the chat sound and Beta 0.52's look and sound (Settings > General)
+		else if(!strcmp(name, "chat_sound")) {
+			settings.chat_sound = atoi(value) != 0;
+		} else if(!strcmp(name, "look_052")) {
+			int v = atoi(value);
+			settings.look_052 = v >= 0 && v <= 2 ? v : 0;
+		}
+#endif
+#ifdef __EMSCRIPTEN__
 		// browser build: shorter view (and fog) distance for slow devices
 		else if(!strcmp(name, "render_distance")) {
 			settings.render_distance = fmax(fmin(atof(value), 128.0F), 32.0F);
@@ -310,6 +319,7 @@ void config_reload() {
 	config_register_key(WINDOW_KEY_TOOL2, SDLK_2, "tool_block", 0, "Select block", "Tools & Weapons");
 	config_register_key(WINDOW_KEY_TOOL3, SDLK_3, "tool_gun", 0, "Select gun", "Tools & Weapons");
 	config_register_key(WINDOW_KEY_TOOL4, SDLK_4, "tool_grenade", 0, "Select grenade", "Tools & Weapons");
+	config_register_key(WINDOW_KEY_TOOL5, SDLK_5, "tool_pickaxe", 0, "Select pickaxe", "Tools & Weapons");
 	config_register_key(WINDOW_KEY_TAB, SDLK_TAB, "view_score", 0, "Score", "Information");
 	config_register_key(WINDOW_KEY_ESCAPE, SDLK_ESCAPE, "quit_game", 0, "Quit", "Game");
 	config_register_key(WINDOW_KEY_ESCAPE, SDLK_AC_BACK, NULL, 0, NULL, NULL);
@@ -363,6 +373,7 @@ void config_reload() {
 	config_register_key(WINDOW_KEY_TOOL2, GLFW_KEY_2, "tool_block", 0, "Select block", "Tools & Weapons");
 	config_register_key(WINDOW_KEY_TOOL3, GLFW_KEY_3, "tool_gun", 0, "Select gun", "Tools & Weapons");
 	config_register_key(WINDOW_KEY_TOOL4, GLFW_KEY_4, "tool_grenade", 0, "Select grenade", "Tools & Weapons");
+	config_register_key(WINDOW_KEY_TOOL5, GLFW_KEY_5, "tool_pickaxe", 0, "Select pickaxe", "Tools & Weapons");
 	config_register_key(WINDOW_KEY_TAB, GLFW_KEY_TAB, "view_score", 0, "Score", "Information");
 	config_register_key(WINDOW_KEY_ESCAPE, GLFW_KEY_ESCAPE, "quit_game", 0, "Quit", "Game");
 	config_register_key(WINDOW_KEY_MAP, GLFW_KEY_M, "view_map", 1, "Map", "Information");

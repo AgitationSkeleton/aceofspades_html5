@@ -25,14 +25,18 @@ const KV6ICON = (() => {
   }
 
   // side view: the longer of x and y across, z down (kv6 z grows downwards), nearest voxel wins.
-  // view: { across: 'x'|'y', far: look from the other side, tint: colour of team voxels }
+  // A model taller than it is long (the spade, the pickaxe: a handle along z) lies down instead, its
+  // top (z = 0: the blade, the head) to the right as a gun's muzzle, so it fits the icons' height.
+  // view: { across: 'x'|'y', far: look from the other side, tint: colour of team voxels, lie }
   function render(m, view = {}) {
-    const across = view.across || (m.ys >= m.xs ? 'y' : 'x'), depth = across === 'y' ? 'x' : 'y';
-    const w = across === 'y' ? m.ys : m.xs, h = m.zs;
+    const side = view.across || (m.ys >= m.xs ? 'y' : 'x'), depth = side === 'y' ? 'x' : 'y';
+    const lie = view.lie ?? (!view.across && m.zs > Math.max(m.xs, m.ys));
+    const w = lie ? m.zs : side === 'y' ? m.ys : m.xs, h = lie ? (side === 'y' ? m.ys : m.xs) : m.zs;
     const px = new Uint8ClampedArray(w * h * 4), near = new Float32Array(w * h).fill(Infinity);
     const tint = view.tint || [90, 90, 90];
     for (const v of m.vox) {
-      const u = view.mirror ? w - 1 - v[across] : v[across], z = v.z, dd = view.far ? -v[depth] : v[depth], i = z * w + u;
+      const a = lie ? m.zs - 1 - v.z : v[side], z = lie ? v[side] : v.z;
+      const u = view.mirror ? w - 1 - a : a, dd = view.far ? -v[depth] : v[depth], i = z * w + u;
       if (dd >= near[i]) continue;
       near[i] = dd;
       const r = (v.c >> 16) & 255, g = (v.c >> 8) & 255, b = v.c & 255;

@@ -116,6 +116,50 @@ void matrix_lookAt(mat4 m, double eyex, double eyey, double eyez, double centerx
 	// matrix_translate(-eyex, -eyey, -eyez);
 }
 
+#ifdef __EMSCRIPTEN__
+/*
+	Browser build: Emscripten's GL emulation does each matrix call in JavaScript and sends the
+	matrix to the shader again before the next draw whenever it was set, even to the same values;
+	the game uploads before nearly every draw (every chunk, model part, particle batch). So the
+	modelview is multiplied here (in double, rounded once, as the emulation's glMultMatrixf did)
+	and only a matrix that differs from the one the GL has is loaded. Only this file sets GL
+	matrices, so it knows what the GL holds.
+*/
+static float matrix_gl_mv[16], matrix_gl_p[16];
+static int matrix_gl_mv_ok = 0, matrix_gl_p_ok = 0;
+static GLenum matrix_gl_mode = 0;
+
+static void matrix_gl_load(GLenum mode, const float* m, float* held, int* ok) {
+	if(*ok && !memcmp(held, m, sizeof(float) * 16))
+		return;
+	memcpy(held, m, sizeof(float) * 16);
+	*ok = 1;
+	if(matrix_gl_mode != mode) {
+		glMatrixMode(mode);
+		matrix_gl_mode = mode;
+	}
+	glLoadMatrixf(m);
+}
+
+void matrix_upload() {
+	// column-major, as GL: (view * model)[c][r] = sum over k of view[k][r] * model[c][k]
+	const float* a = (const float*)matrix_view;
+	const float* b = (const float*)matrix_model;
+	float mv[16];
+	for(int c = 0; c < 4; c++) {
+		for(int r = 0; r < 4; r++) {
+			double s = (double)a[r] * b[c * 4] + (double)a[4 + r] * b[c * 4 + 1] + (double)a[8 + r] * b[c * 4 + 2]
+				+ (double)a[12 + r] * b[c * 4 + 3];
+			mv[c * 4 + r] = (float)s;
+		}
+	}
+	matrix_gl_load(GL_MODELVIEW, mv, matrix_gl_mv, &matrix_gl_mv_ok);
+}
+
+void matrix_upload_p() {
+	matrix_gl_load(GL_PROJECTION, (const float*)matrix_projection, matrix_gl_p, &matrix_gl_p_ok);
+}
+#else
 void matrix_upload() {
 	glMatrixMode(GL_MODELVIEW);
 	glLoadMatrixf((float*)matrix_view);
@@ -126,3 +170,4 @@ void matrix_upload_p() {
 	glMatrixMode(GL_PROJECTION);
 	glLoadMatrixf((float*)matrix_projection);
 }
+#endif

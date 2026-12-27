@@ -95,7 +95,7 @@ float weapon_recoil_anim(int gun) {
 
 int weapon_block_damage(int gun) {
 	switch(gun) {
-		case WEAPON_RIFLE: return 50;
+		case WEAPON_RIFLE: return web_v052_rule(V052_BLOCKS) ? 34 : 50;   // (0.52: three hits a block, docs/AOS-052.md)
 		case WEAPON_SMG: return 34;
 		case WEAPON_SHOTGUN: return 20;
 		default: return 0;
@@ -113,7 +113,7 @@ float weapon_delay(int gun) {
 
 struct Sound_wav* weapon_sound(int gun) {
 	switch(gun) {
-		case WEAPON_RIFLE: return &sound_rifle_shoot;
+		case WEAPON_RIFLE: return WEB_SND(sound_rifle_shoot);
 		case WEAPON_SMG: return &sound_smg_shoot;
 		case WEAPON_SHOTGUN: return &sound_shotgun_shoot;
 		default: return NULL;
@@ -130,6 +130,14 @@ struct Sound_wav* weapon_sound_reload(int gun) {
 }
 
 void weapon_spread(struct Player* p, float* d) {
+	if(web_v052_rule(V052_SPREAD)) {
+		// Beta 0.52: no spread with the ironsights up, else up to 0.01 either way on each axis, even
+		// (client.exe 0x425075-0x4250ef: (rand() / 16383.5 - 1) * 0.01 when not aiming)
+		if(!p->input.buttons.rmb)
+			for(int k = 0; k < 3; k++)
+				d[k] += (ms_rand() / 16383.5F - 1.0F) * 0.01F;
+		return;
+	}
 	float spread = 0.0F;
 	switch(p->weapon) {
 		case WEAPON_RIFLE: spread = 0.006F; break;
@@ -173,7 +181,7 @@ int weapon_ammo(int gun) {
 
 int weapon_ammo_reserved(int gun) {
 	switch(gun) {
-		case WEAPON_RIFLE: return 50;
+		case WEAPON_RIFLE: return web_v052_rule(V052_AMMO) ? 40 : 50;   // (0.52: 10 + 40, docs/AOS-052.md)
 		case WEAPON_SMG: return 120;
 		case WEAPON_SHOTGUN: return 48;
 		default: return 0;
@@ -268,11 +276,14 @@ void weapon_shoot() {
 			hit.type = CAMERA_HITTYPE_NONE;
 		switch(hit.type) {
 			case CAMERA_HITTYPE_PLAYER: {
-				sound_create_sticky((hit.player_section == HITTYPE_HEAD) ? &sound_spade_whack : &sound_hitplayer,
+				// (blood and the hit sound: on a server that confirms hits, when it does: web_ext_message "H")
+				if(!WEB_SERVER_HITS) {
+				sound_create_sticky((hit.player_section == HITTYPE_HEAD && !web_look052()) ? &sound_spade_whack : &sound_hitplayer,
 									players + hit.player_id, hit.player_id);
 				particle_create(0x0000FF, players[hit.player_id].physics.eye.x,
 								players[hit.player_id].physics.eye.y + player_section_height(hit.player_section),
 								players[hit.player_id].physics.eye.z, 3.5F, 1.0F, 8, 0.1F, 0.4F);
+				}
 
 				struct PacketHit h;
 				h.player_id = hit.player_id;

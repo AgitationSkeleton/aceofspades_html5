@@ -10,7 +10,7 @@ const AOS_PORT = process.env.AOS_PORT || '8791';   // (the dev relay's port)
 const outDir = process.argv[2] || '.';
 const SIZES = [[667, 375, 'iphone-se'], [740, 360, 'android-small'], [844, 390, 'iphone-13'], [915, 412, 'pixel-7']];
 const MAY_SCROLL = new Set();   // (long lists scroll inside their own box, not the screen)
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 let bad = 0;
 // controls on the current screen shorter than a finger (44 CSS px); inline text links are exempt
 const small = (page, scope) => page.evaluate((scope) => [...document.querySelectorAll(`${scope} button, ${scope} input, ${scope} select`)]

@@ -27,7 +27,7 @@ relay.stderr.on('data', (d) => { relayOut += d; });
 const health = () => fetch(`http://127.0.0.1:${PORT}/health`).then((r) => r.ok).catch(() => false);
 if (!(await until(health, 8000))) { console.log('FAIL relay did not start\n' + relayOut); relay.kill(); mock.close(); process.exit(1); }
 
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 try {
   const ctx = await browser.newContext({ viewport: { width: 1024, height: 600 } });
   await ctx.addInitScript(() => {
@@ -90,17 +90,32 @@ try {
   await page.click('#repo-search');
   await until(async () => (await cards()).length === 1, 5000);
   if (outdir) await page.screenshot({ path: path.join(outdir, 'maprepo.png') });
-  await card('Harbor Arena').locator('button', { hasText: 'Save' }).click();
-  await until(async () => /Saved "Harbor Arena"/.test(await msg()), 10000);
-  ok(`Save downloads the map into Saved levels ("${await msg()}")`, /Saved "Harbor Arena" to Saved levels/.test(await msg()));
+  await card('Harbor Arena').locator('button', { hasText: 'Subscribe' }).click();
+  await until(async () => /Subscribed to "Harbor Arena"/.test(await msg()), 10000);
+  ok(`Subscribe downloads the map into this browser ("${await msg()}")`, /Subscribed to "Harbor Arena": it is in Saved Maps/.test(await msg()));
   const saved = await page.evaluate(async () => (await LEVELS.list()).map((l) => ({ name: l.name, size: l.size, source: l.source, thumb: l.thumb.length })));
-  ok(`the saved level has the map and its source (${JSON.stringify(saved.map((l) => [l.name, l.size, l.source?.site, l.source?.id]))})`,
+  ok(`the saved copy has the map and its source (${JSON.stringify(saved.map((l) => [l.name, l.size, l.source?.site, l.source?.id, l.source?.thumb]))})`,
     saved.length === 1 && saved[0].name === 'Harbor Arena' && saved[0].size > 100000 && saved[0].source?.site === 'aos.party' && saved[0].source.id === 2100
-    && saved[0].source.authors.join() === 'Mock Author,Second Author' && saved[0].thumb > 1000);
-  await card('Harbor Arena').locator('button', { hasText: 'Save' }).click();
-  await until(async () => /Already/.test(await msg()), 5000);
-  ok(`saving it again keeps one copy ("${await msg()}")`, /Already in Saved levels as "Harbor Arena"/.test(await msg()) && (await page.evaluate(async () => (await LEVELS.list()).length)) === 1);
-  ok('the .vxl was fetched from the site once', mock.hits['/download/2100/vxl'] === 1);
+    && saved[0].source.authors.join() === 'Mock Author,Second Author' && saved[0].thumb > 1000 && !!saved[0].source.thumb);
+  await until(async () => (await card('Harbor Arena').locator('button', { hasText: 'Unsubscribe' }).count()) === 1, 5000);
+  ok('its button now says Unsubscribe', (await card('Harbor Arena').locator('button', { hasText: 'Unsubscribe' }).count()) === 1);
+  // the Subscribed view: the kept maps, from this browser
+  await page.fill('#repo-q', '');
+  await page.click('#repo-subs');
+  await until(async () => /subscribed map/.test(await msg()), 5000);
+  ok(`Subscribed lists the kept maps ("${await msg()}")`, (await cards()).join() === 'Harbor Arena' && /1 subscribed map/.test(await msg()));
+  // Unsubscribe removes the copy (and the card from this view); Subscribe again for what follows
+  await card('Harbor Arena').locator('button', { hasText: 'Unsubscribe' }).click();
+  await until(async () => (await cards()).length === 0, 5000);
+  ok('Unsubscribe removes it', (await page.evaluate(async () => (await LEVELS.list()).length)) === 0 && /Unsubscribed from "Harbor Arena"/.test(await msg()));
+  await page.click('#repo-subs');
+  await until(async () => !/subscribed map/i.test(await msg()), 5000);
+  await page.fill('#repo-q', 'harbor');
+  await page.click('#repo-search');
+  await until(async () => (await cards()).length === 1, 5000);
+  await card('Harbor Arena').locator('button', { hasText: 'Subscribe' }).click();
+  await until(async () => /Subscribed to "Harbor Arena"/.test(await msg()), 10000);
+  ok('the .vxl came from the site once (subscribing again: the relay cache)', mock.hits['/download/2100/vxl'] === 1);
   // the Saved levels grid lists it with its authors
   await page.click('#s-maprepo [data-back]');
   await page.waitForSelector('#level-grid .level-card', { timeout: 5000 });

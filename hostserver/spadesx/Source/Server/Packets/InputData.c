@@ -42,6 +42,9 @@ void receive_input_data(server_t* server, player_t* player, stream_t* data)
         player->crouching = bits[5];
         player->sneaking  = bits[6];
         player->sprinting = bits[7];
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the 0.52 rules have no sprint (our client sends none then)
+        if (extras_v052_rule(V052_NO_SPRINT)) player->sprinting = 0;
+#endif
         if (player->sprinting && player->secondary_fire) {
             // Some game clients dont care to send that they exited scope mode upon sprint start
             player->secondary_fire = 0;

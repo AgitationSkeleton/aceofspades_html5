@@ -9,7 +9,7 @@ let fails = 0;
 const ok = (name, cond) => { if (!cond) fails++; console.log(`${cond ? 'PASS' : 'FAIL'} ${name}`); };
 async function until(fn, ms) { const t = Date.now(); while (Date.now() - t < ms) { if (await Promise.resolve().then(fn).catch(() => false)) return true; await new Promise((r) => setTimeout(r, 400)); } return false; }
 
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 const errors = [];
 async function player(name) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 640 } });
@@ -83,8 +83,10 @@ ok('A is in its game', await until(async () => (await status(A))?.[14], 60000));
 ok('B is in the game', await until(async () => (await status(B))?.[14], 60000));
 // the team is taken from the room; the gun is still the player's to pick
 await until(() => game(B).evaluate(() => (Module._web_state() & 32) !== 0), 20000);
-await game(B).evaluate(() => { if (!document.getElementById('menu').hidden) document.getElementById('m-resume').click(); });
-await B.waitForTimeout(500);
+await B.waitForTimeout(1500);
+// a room's game opens no pausing Ready menu (it held up the team picked in the room): a prompt only
+ok('no Ready menu when the room\'s game starts', await game(B).evaluate(() => document.getElementById('menu').hidden) && await game(A).evaluate(() => document.getElementById('menu').hidden));
+ok('a "Click to play" prompt instead', await game(B).evaluate(() => !!document.querySelector('.click-prompt')));
 await game(B).evaluate(() => Module._web_action(1));
 const bTeam = await until(async () => (await status(B))?.[8] === 1, 30000);
 ok(`B joins on the team it picked (team ${(await status(B))?.[8]})`, bTeam);

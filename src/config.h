@@ -55,6 +55,8 @@ extern struct RENDER_OPTIONS {
 	float camera_fov;
 	int hold_down_sights;
 	int chat_shadow;
+	int chat_sound;   // (browser build) Beta 0.52's chat sound as a chat line arrives
+	int look_052;     // (browser build) Beta 0.52's look and sound: 0 never, 1 always, 2 in 0.52 games
 } settings, settings_tmp;
 
 extern struct list config_keys;

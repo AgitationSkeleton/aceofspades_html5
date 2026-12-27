@@ -89,7 +89,8 @@ const LEVELS = (() => {
   function cleanSource(s) {
     if (!s || typeof s !== 'object' || !(Number(s.id) > 0)) return null;
     const str = (v, n) => String(v || '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, n);
-    return { site: str(s.site, 40), id: Number(s.id) | 0, title: str(s.title, 80), authors: (Array.isArray(s.authors) ? s.authors : []).slice(0, 6).map((a) => str(a, 40)) };
+    const thumb = /^[0-9A-F]{1,16}$/.test(s.thumb || '') ? s.thumb : '';
+    return { site: str(s.site, 40), id: Number(s.id) | 0, title: str(s.title, 80), authors: (Array.isArray(s.authors) ? s.authors : []).slice(0, 6).map((a) => str(a, 40)), thumb };
   }
   function cleanName(name) {
     return String(name || '').replace(/[^\x20-\x7e]/g, '').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);

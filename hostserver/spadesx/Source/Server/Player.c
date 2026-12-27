@@ -266,7 +266,11 @@ void init_player(server_t*  server,
     player->told_to_master                       = 0;
     player->hp                                   = 100;
     player->blocks                               = 50;
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the 0.52 rules: two grenades
+    player->grenades                             = EXTRAS_GRENADES;
+#else
     player->grenades                             = 3;
+#endif
     player->has_intel                            = 0;
     player->reloading                            = 0;
     player->client                               = ' ';
@@ -329,7 +333,11 @@ void on_player_update(server_t* server, player_t* player)
         case STATE_SPAWNING:
             if (player->team != TEAM_SPECTATOR) {
                 player->hp             = 100;
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the 0.52 rules: two grenades
+                player->grenades       = EXTRAS_GRENADES;
+#else
                 player->grenades       = 3;
+#endif
                 player->blocks         = 50;
                 player->item           = TOOL_GUN;
                 player->input          = 0;

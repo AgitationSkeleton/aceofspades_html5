@@ -80,6 +80,14 @@ float last_cy;
 void cameracontroller_fps(float dt) {
 	players[local_player_id].connected = 1;
 	players[local_player_id].alive = 1;
+#ifdef __EMSCRIPTEN__
+	{
+		extern int web_track_id, web_track_low;
+		int web_test_aim(int id, int low);
+		if(web_track_id >= 0)
+			web_test_aim(web_track_id, web_track_low);
+	}
+#endif
 
 	int cooldown = 0;
 	if(players[local_player_id].held_item == TOOL_GRENADE && local_player_grenades == 0) {
@@ -129,7 +137,8 @@ void cameracontroller_fps(float dt) {
 			players[local_player_id].input.keys.crouch = 1;
 		}
 
-		players[local_player_id].input.keys.sprint = window_key_down(WINDOW_KEY_SPRINT);
+		// (0.52 rules: Beta 0.52 had no sprint, only walk)
+		players[local_player_id].input.keys.sprint = window_key_down(WINDOW_KEY_SPRINT) && !web_v052_rule(V052_NO_SPRINT);
 #ifdef __EMSCRIPTEN__
 		{
 			static int space_was = 0;   // (its own memory: the pad and touch code rewrite keys.jump)
@@ -140,7 +149,8 @@ void cameracontroller_fps(float dt) {
 		}
 #endif
 		players[local_player_id].input.keys.jump = window_key_down(WINDOW_KEY_SPACE);
-		players[local_player_id].input.keys.sneak = window_key_down(WINDOW_KEY_SNEAK);
+		players[local_player_id].input.keys.sneak = window_key_down(WINDOW_KEY_SNEAK)
+			|| (window_key_down(WINDOW_KEY_SPRINT) && web_v052_rule(V052_NO_SPRINT));   // (0.52: Shift walks)
 
 		if(window_key_down(WINDOW_KEY_SPACE) && !players[local_player_id].physics.airborne) {
 			players[local_player_id].physics.jump = 1;
@@ -151,9 +161,10 @@ void cameracontroller_fps(float dt) {
 	camera_y = players[local_player_id].physics.eye.y + player_height(&players[local_player_id]);
 	camera_z = players[local_player_id].physics.eye.z;
 
-	// (the host's "fire while sprinting" rule keeps the gun up on the run)
-	if(window_key_down(WINDOW_KEY_SPRINT) && chat_input_mode == CHAT_NO_INPUT
-	   && !(web_sprint_fire && players[local_player_id].held_item == TOOL_GUN)) {
+	// (the host's "fire while sprinting" rule keeps the tool up on the run: gun, spade, blocks, grenades)
+	// (0.52 with no sprint: the key does not lower the tool, it walks: Beta 0.52's Shift)
+	if(window_key_down(WINDOW_KEY_SPRINT) && !web_v052_rule(V052_NO_SPRINT) && chat_input_mode == CHAT_NO_INPUT
+	   && !web_sprint_fire) {
 		players[local_player_id].item_disabled = window_time();
 	} else {
 		if(window_time() - players[local_player_id].item_disabled < 0.4F && !players[local_player_id].items_show) {

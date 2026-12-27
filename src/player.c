@@ -132,10 +132,47 @@ float player_spade_func(float x) {
 	return 1.0F - (x * 5 - (int)(x * 5));
 }
 
+// A zombie's own blows in first person (its arms, not the spade's snap and turn): a hit claws down
+// and back in one smooth stroke; the big dig raises both arms, holds, slams down and recovers.
+// Returns the arms' pitch (degrees, + down); *lunge: how far they reach forward.
+static float smooth01(float x) {
+	x = x < 0 ? 0 : x > 1 ? 1 : x;
+	return x * x * (3 - 2 * x);
+}
+static float zombie_swing(const struct Player* p, float* lunge) {
+	float t = window_time() - p->spade_use_timer;
+	*lunge = 0.0F;
+	if(p->spade_use_type == 1 && t >= 0.0F && t <= 0.2F) {
+		float s = sinf(t / 0.2F * 3.14159265F);
+		*lunge = 0.12F * s;
+		return 35.0F * s;
+	}
+	if(p->spade_use_type == 2 && t >= 0.0F && t <= 1.0F) {
+		if(t <= 0.4F) {   // up
+			*lunge = -0.05F * smooth01(t / 0.4F);
+			return -45.0F * smooth01(t / 0.4F);
+		}
+		if(t <= 0.55F) {   // held high
+			*lunge = -0.05F;
+			return -45.0F;
+		}
+		if(t <= 0.7F) {   // down hard
+			float s = smooth01((t - 0.55F) / 0.15F);
+			*lunge = -0.05F + 0.25F * s;
+			return -45.0F + 95.0F * s;
+		}
+		float s = smooth01((t - 0.7F) / 0.3F);   // back to rest
+		*lunge = 0.2F * (1 - s);
+		return 50.0F * (1 - s);
+	}
+	return 0.0F;
+}
+
 float* player_tool_func(const struct Player* p) {
 	static float ret[3];
 	ret[0] = ret[1] = ret[2] = 0.0F;
 	switch(p->held_item) {
+		case TOOL_PICKAXE:   // (swung as the spade's left click)
 		case TOOL_SPADE: {
 			float t = window_time() - p->spade_use_timer;
 			if(p->spade_use_type == 1 && t > 0.2F) {
@@ -369,14 +406,26 @@ void player_render_all() {
 			if(players[k].spade_use_type == 2)
 				players[k].spade_use_timer = 0;
 		}
-		if(players[k].alive && players[k].held_item == TOOL_SPADE
+		// the digging tools: the spade, and Beta 0.52's pickaxe in a 0.52 game with its rule (our host
+		// only). With the pickaxe the spade digs as 0.52's: either button, three blocks a second
+		// (client.exe 0x42489b-0x4249c1); the pickaxe hits a block every 0.2 s within 3 blocks on
+		// each axis, three hits a block with the 0.52 block rule (0x424a8e-0x424c7f, 0x418240)
+		int pickaxe = players[k].held_item == TOOL_PICKAXE;
+		int spade052 = players[k].held_item == TOOL_SPADE && web_v052_rule(V052_PICKAXE) && !web_zombie(k);
+		if(players[k].alive && (players[k].held_item == TOOL_SPADE || pickaxe)
 		   && (players[k].input.buttons.lmb || players[k].input.buttons.rmb)
 		   && window_time() - players[k].item_showup >= 0.5F) {
 			// now run a hitscan and see if any block or player is in the way
 			struct Camera_HitType hit;
-			if(players[k].input.buttons.lmb && window_time() - players[k].spade_use_timer > 0.2F) {
+			if(players[k].input.buttons.lmb && !spade052 && window_time() - players[k].spade_use_timer > 0.2F) {
 				camera_hit_fromplayer(&hit, k, 4.0F);
 				if(hit.y == 0 && hit.type == CAMERA_HITTYPE_BLOCK)
+					hit.type = CAMERA_HITTYPE_NONE;
+				// (the pickaxe's reach: the face it hits within 3 blocks of the eye on each axis)
+				if(pickaxe && hit.type == CAMERA_HITTYPE_BLOCK
+				   && (fabsf((hit.x + hit.xb) * 0.5F + 0.5F - players[k].physics.eye.x) >= 3.0F
+					   || fabsf((hit.y + hit.yb) * 0.5F + 0.5F - players[k].physics.eye.y) >= 3.0F
+					   || fabsf((hit.z + hit.zb) * 0.5F + 0.5F - players[k].physics.eye.z) >= 3.0F))
 					hit.type = CAMERA_HITTYPE_NONE;
 				switch(hit.type) {
 					case CAMERA_HITTYPE_BLOCK:
@@ -393,7 +442,7 @@ void player_render_all() {
 							blk.y = hit.z;
 							blk.z = 63 - hit.y;
 							network_send(PACKET_BLOCKACTION_ID, &blk, sizeof(blk));
-							local_player_blocks = min(local_player_blocks + 1, 50);
+							local_player_blocks = min(local_player_blocks + 1, 50);   // (0.52's pickaxe too: 0x424d2e)
 							// read_PacketBlockAction(&blk,sizeof(blk));
 						} else {
 							particle_create(map_get(hit.x, hit.y, hit.z), hit.xb + 0.5F, hit.yb + 0.5F, hit.zb + 0.5F,
@@ -401,11 +450,19 @@ void player_render_all() {
 						}
 						break;
 					case CAMERA_HITTYPE_PLAYER:
+						// (0.52 rules: Beta 0.52's spade and pickaxe never hurt players, unless the host's
+						// Melee damage rule says they do; Zombie Infection's zombies still need their arms)
+						if(web_v052() && !web_v052_rule(V052_MELEE) && !web_zombie(k)) {
+							sound_create_sticky(WEB_SND(sound_spade_woosh), players + k, k);
+							break;
+						}
+						if(!WEB_SERVER_HITS) {   // (on a server that confirms hits: when it does)
 						sound_create_sticky(&sound_spade_whack, players + k, k);
 						particle_create(0x0000FF, players[hit.player_id].physics.eye.x,
 										players[hit.player_id].physics.eye.y
 											+ player_section_height(hit.player_section),
 										players[hit.player_id].physics.eye.z, 3.5F, 1.0F, 8, 0.1F, 0.4F);
+						}
 						if(k == local_player_id) {
 							struct PacketHit h;
 							h.player_id = hit.player_id;
@@ -413,16 +470,22 @@ void player_render_all() {
 							network_send(PACKET_HIT_ID, &h, sizeof(h));
 						}
 						break;
-					case CAMERA_HITTYPE_NONE: sound_create_sticky(&sound_spade_woosh, players + k, k); break;
+					case CAMERA_HITTYPE_NONE: sound_create_sticky(WEB_SND(sound_spade_woosh), players + k, k); break;
 				}
 				players[k].spade_use_type = 1;
 				players[k].spade_used = 1;
 				players[k].spade_use_timer = window_time();
 			}
 
-			if(players[k].input.buttons.rmb && window_time() - players[k].spade_use_timer > 1.0F) {
+			if(!pickaxe && (players[k].input.buttons.rmb || spade052) && window_time() - players[k].spade_use_timer > 1.0F) {
 				if(players[k].spade_used) {
 					camera_hit_fromplayer(&hit, k, 4.0F);
+					// (0.52's spade: the block's centre within 3 of the eye on each axis, 0x424908-0x4249a4)
+					if(spade052 && hit.type == CAMERA_HITTYPE_BLOCK
+					   && (fabsf(hit.x + 0.5F - players[k].physics.eye.x) >= 3.0F
+						   || fabsf(hit.y + 0.5F - players[k].physics.eye.y) >= 3.0F
+						   || fabsf(hit.z + 0.5F - players[k].physics.eye.z) >= 3.0F))
+						hit.type = CAMERA_HITTYPE_NONE;
 					if(hit.type == CAMERA_HITTYPE_BLOCK && hit.y > 1) {
 						sound_create(SOUND_WORLD, &sound_hitground, hit.x + 0.5F, hit.y + 0.5F, hit.z + 0.5F);
 						if(k == local_player_id) {
@@ -434,8 +497,18 @@ void player_render_all() {
 							blk.z = 63 - hit.y;
 							network_send(PACKET_BLOCKACTION_ID, &blk, sizeof(blk));
 						}
+					} else if(hit.type == CAMERA_HITTYPE_PLAYER && spade052 && players[k].input.buttons.lmb
+							  && web_v052_rule(V052_MELEE)) {
+						// (the 0.52 spade's blow, with the host's Melee damage rule: 0.75's spade hit)
+						sound_create_sticky(&sound_spade_whack, players + k, k);
+						if(k == local_player_id) {
+							struct PacketHit h;
+							h.player_id = hit.player_id;
+							h.hit_type = HITTYPE_SPADE;
+							network_send(PACKET_HIT_ID, &h, sizeof(h));
+						}
 					} else {
-						sound_create_sticky(&sound_spade_woosh, players + k, k);
+						sound_create_sticky(WEB_SND(sound_spade_woosh), players + k, k);
 					}
 				}
 				players[k].spade_use_type = 2;
@@ -492,14 +565,16 @@ void player_render_all() {
 					particle_create_casing(&players[k]);
 					switch(hit.type) {
 						case CAMERA_HITTYPE_PLAYER: {
+							if(!WEB_SERVER_HITS) {   // (on a server that confirms hits: when it does)
 							sound_pitch_next(web_voice_pitch(hit.player_id));   // (a zombie's voice is lower)
-							sound_create_sticky((hit.player_section == HITTYPE_HEAD) ? &sound_spade_whack :
-																					   &sound_hitplayer,
+							sound_create_sticky((hit.player_section == HITTYPE_HEAD && !web_look052()) ? &sound_spade_whack :
+																										   &sound_hitplayer,
 												players + hit.player_id, hit.player_id);
 							particle_create(0x0000FF, players[hit.player_id].physics.eye.x,
 											players[hit.player_id].physics.eye.y
 												+ player_section_height(hit.player_section),
 											players[hit.player_id].physics.eye.z, 3.5F, 1.0F, 8, 0.1F, 0.4F);
+							}
 							break;
 						}
 						case CAMERA_HITTYPE_BLOCK:
@@ -669,7 +744,7 @@ void player_collision(const struct Player* p, Ray* ray, struct player_intersecti
 	matrix_pointAt(matrix_model, ox, oy, oz);
 	matrix_rotate(matrix_model, 90.0F, 0.0F, 1.0F, 0.0F);
 
-	if(p->input.keys.sprint && !p->input.keys.crouch && !(web_sprint_fire && p->held_item == TOOL_GUN))
+	if(p->input.keys.sprint && !p->input.keys.crouch && !web_sprint_fire)
 		matrix_rotate(matrix_model, 45.0F, 1.0F, 0.0F, 0.0F);
 
 	float* angles = player_tool_func(p);
@@ -822,7 +897,16 @@ void player_render(struct Player* p, int id) {
 				t = TEAM_2;
 			if(web_intel_held_by(id) >= 0)
 				t = web_intel_held_by(id);
+#ifdef __EMSCRIPTEN__
+			if(t == 4) {   // (3 and 4 team Babel's neutral flag: grey)
+				web_color_override = 0x808080;
+				t = TEAM_1;
+			}
+#endif
 			kv6_render(&model_intel, t);
+#ifdef __EMSCRIPTEN__
+			web_color_override = -1;
+#endif
 			matrix_pop(matrix_model);
 		}
 
@@ -862,24 +946,35 @@ void player_render(struct Player* p, int id) {
 	if(render_fpv)
 		matrix_translate(matrix_model, 0.0F, -2 * 0.1F, -2 * 0.1F);
 
+	// (a zombie's own weapon is its arms; holding a block ("Zombies can build") it holds it as anyone
+	// does, the arms still a zombie's)
+	int zarms = zombie && p->held_item != TOOL_BLOCK;
+	// (its own blows in first person: zombie_swing, not the spade's)
+	int zswing = zarms && render_fpv && p == &players[local_player_id] && camera_mode == CAMERAMODE_FPS;
 	if(render_fpv && p->alive) {
 		float speed = sqrt(pow(p->physics.velocity.x, 2) + pow(p->physics.velocity.z, 2)) / 0.25F;
-		float* f = player_tool_translate_func(p);
+		static float none[3] = {0.0F, 0.0F, 0.0F};
+		float* f = zswing ? none : player_tool_translate_func(p);
 		matrix_translate(matrix_model, f[0], f[1], 0.1F * player_swing_func(time / 1000.0F) * speed + f[2]);
 	}
 
-	if(p->input.keys.sprint && !p->input.keys.crouch && !(web_sprint_fire && p->held_item == TOOL_GUN))
+	if(p->input.keys.sprint && !p->input.keys.crouch && !web_sprint_fire)
 		matrix_rotate(matrix_model, 45.0F, 1.0F, 0.0F, 0.0F);
 
 	if(render_fpv && window_time() - p->item_showup < 0.5F)
 		matrix_rotate(matrix_model, 45.0F - (window_time() - p->item_showup) * 90.0F, 1.0F, 0.0F, 0.0F);
 
-	if(!(p->held_item == TOOL_SPADE && render_fpv && camera_mode == CAMERAMODE_FPS) || zombie) {
+	int digger = p->held_item == TOOL_SPADE || p->held_item == TOOL_PICKAXE;
+	if(zswing) {
+		float lunge, a = zombie_swing(p, &lunge);
+		matrix_translate(matrix_model, 0.0F, 0.0F, lunge);
+		matrix_rotate(matrix_model, a, 1.0F, 0.0F, 0.0F);
+	} else if(!(digger && render_fpv && camera_mode == CAMERAMODE_FPS) || zarms) {
 		float* angles = player_tool_func(p);   // (a zombie swings its arms as the spade swings)
 		matrix_rotate(matrix_model, angles[0], 1.0F, 0.0F, 0.0F);
 		matrix_rotate(matrix_model, angles[1], 0.0F, 1.0F, 0.0F);
 	}
-	if(zombie && render_fpv) {   // (in first person: both arms in sight, reaching out ahead)
+	if(zarms && render_fpv) {   // (in first person: both arms in sight, reaching out ahead)
 		matrix_push(matrix_model);
 		matrix_translate(matrix_model, 0.0F, 0.06F, 0.1F);
 		matrix_scale(matrix_model, 0.6F, 1.0F, 1.0F);
@@ -892,17 +987,19 @@ void player_render(struct Player* p, int id) {
 	}
 
 	matrix_translate(matrix_model, -3.5F * 0.1F + 0.01F, 0.0F, 10 * 0.1F);
-	if(p->held_item == TOOL_SPADE && render_fpv && window_time() - p->item_showup >= 0.5F) {
+	if(digger && render_fpv && window_time() - p->item_showup >= 0.5F) {
 		float* angles = player_tool_func(p);
-		matrix_translate(matrix_model, 0.0F, (model_spade.zpiv - model_spade.zsiz) * 0.05F, 0.0F);
+		struct kv6_t* tool = p->held_item == TOOL_PICKAXE ? &model_pickaxe : &model_spade;
+		matrix_translate(matrix_model, 0.0F, (tool->zpiv - tool->zsiz) * 0.05F, 0.0F);
 		matrix_rotate(matrix_model, angles[0], 1.0F, 0.0F, 0.0F);
 		matrix_rotate(matrix_model, angles[1], 0.0F, 1.0F, 0.0F);
-		matrix_translate(matrix_model, 0.0F, -(model_spade.zpiv - model_spade.zsiz) * 0.05F, 0.0F);
+		matrix_translate(matrix_model, 0.0F, -(tool->zpiv - tool->zsiz) * 0.05F, 0.0F);
 	}
 
 	matrix_upload();
-	switch(zombie ? -1 : p->held_item) {
+	switch(zarms ? -1 : p->held_item) {
 		case TOOL_SPADE: kv6_render(&model_spade, p->team); break;
+		case TOOL_PICKAXE: kv6_render(&model_pickaxe, p->team); break;   // (Beta 0.52's own model)
 		case TOOL_BLOCK:
 			model_block.red = p->block.red / 255.0F;
 			model_block.green = p->block.green / 255.0F;
@@ -1008,6 +1105,24 @@ void player_coordsystem_adjust2(struct Player* p) {
 	p->orientation.z = tmp;
 }
 
+// The host's "crouch keeps you on ledges" rule (as in Minecraft): crouched on the ground, a step that
+// would leave nothing under any corner of the feet is not taken (from ground only: off an edge
+// already, you move freely). The server does the same (physics_box_clip_move).
+static int ledge_stop(struct Player* p, float x, float y) {
+#ifdef __EMSCRIPTEN__
+	if(!web_ledge() || !p->input.keys.crouch || p->physics.airborne)
+		return 0;
+	float zf = p->pos.z + 1.85F;   // (just under the crouched feet)
+	int now = player_clipbox(p->pos.x - 0.45F, p->pos.y - 0.45F, zf) || player_clipbox(p->pos.x + 0.45F, p->pos.y - 0.45F, zf)
+		|| player_clipbox(p->pos.x - 0.45F, p->pos.y + 0.45F, zf) || player_clipbox(p->pos.x + 0.45F, p->pos.y + 0.45F, zf);
+	int then = player_clipbox(x - 0.45F, y - 0.45F, zf) || player_clipbox(x + 0.45F, y - 0.45F, zf)
+		|| player_clipbox(x - 0.45F, y + 0.45F, zf) || player_clipbox(x + 0.45F, y + 0.45F, zf);
+	return now && !then;
+#else
+	return 0;
+#endif
+}
+
 void player_boxclipmove(struct Player* p, float fsynctics) {
 	float offset, m, f, nx, ny, nz, z;
 	long climb = 0;
@@ -1034,9 +1149,13 @@ void player_boxclipmove(struct Player* p, float fsynctics) {
 	while(z >= -1.36f && !player_clipbox(nx + f, p->pos.y - 0.45f, nz + z)
 		  && !player_clipbox(nx + f, p->pos.y + 0.45f, nz + z))
 		z -= 0.9f;
-	if(z < -1.36f)
-		p->pos.x = nx;
-	else if(!p->input.keys.crouch && p->orientation.z < 0.5f && !p->input.keys.sprint) {
+	if(z < -1.36f) {
+		if(ledge_stop(p, nx, p->pos.y))
+			p->physics.velocity.x = 0;
+		else
+			p->pos.x = nx;
+	}
+	else if(!p->input.keys.crouch && p->orientation.z < 0.5f && (!p->input.keys.sprint || web_sprint_climb())) {
 		z = 0.35f;
 		while(z >= -2.36f && !player_clipbox(nx + f, p->pos.y - 0.45f, nz + z)
 			  && !player_clipbox(nx + f, p->pos.y + 0.45f, nz + z))
@@ -1057,9 +1176,13 @@ void player_boxclipmove(struct Player* p, float fsynctics) {
 	while(z >= -1.36f && !player_clipbox(p->pos.x - 0.45f, ny + f, nz + z)
 		  && !player_clipbox(p->pos.x + 0.45f, ny + f, nz + z))
 		z -= 0.9f;
-	if(z < -1.36f)
-		p->pos.y = ny;
-	else if(!p->input.keys.crouch && p->orientation.z < 0.5f && !p->input.keys.sprint && !climb) {
+	if(z < -1.36f) {
+		if(ledge_stop(p, p->pos.x, ny))
+			p->physics.velocity.y = 0;
+		else
+			p->pos.y = ny;
+	}
+	else if(!p->input.keys.crouch && p->orientation.z < 0.5f && (!p->input.keys.sprint || web_sprint_climb()) && !climb) {
 		z = 0.35f;
 		while(z >= -2.36f && !player_clipbox(p->pos.x - 0.45f, ny + f, nz + z)
 			  && !player_clipbox(p->pos.x + 0.45f, ny + f, nz + z))
@@ -1193,8 +1316,8 @@ int player_move(struct Player* p, float fsynctics, int id) {
 		p->physics.velocity.x *= 0.5F;
 		p->physics.velocity.y *= 0.5F;
 
-		// return fall damage
-		if(f2 > FALL_DAMAGE_VELOCITY) {
+		// return fall damage (0.52 rules: from 0.48, 256 v^3 - 27; only the sound here, the host hurts)
+		if(web_v052_rule(V052_FALL) ? f2 > 0.48F : f2 > FALL_DAMAGE_VELOCITY) {
 			f2 -= FALL_DAMAGE_VELOCITY;
 			ret = f2 * f2 * FALL_DAMAGE_SCALAR;
 			sound_pitch_next(web_voice_pitch(id));
@@ -1209,9 +1332,11 @@ int player_move(struct Player* p, float fsynctics, int id) {
 	player_coordsystem_adjust2(p);
 
 	if(p->input.keys.up || p->input.keys.down || p->input.keys.left || p->input.keys.right) {
-		if(window_time() - p->sound.feet_started > (p->input.keys.sprint ? (0.5F / 1.3F) : 0.5F)
+		// (Beta 0.52's look and sound: its steps every 0.512 s above speed 0.1, client.exe 0x4246f4, 0x42461a)
+		float step = web_look052() ? 0.512F : 0.5F, step_speed = web_look052() ? 0.1F : 0.125F;
+		if(window_time() - p->sound.feet_started > (p->input.keys.sprint ? (step / 1.3F) : step)
 		   && (!p->input.keys.crouch && !p->input.keys.sneak) && !p->physics.airborne
-		   && pow(p->physics.velocity.x, 2.0F) + pow(p->physics.velocity.z, 2.0F) > pow(0.125F, 2.0F)) {
+		   && pow(p->physics.velocity.x, 2.0F) + pow(p->physics.velocity.z, 2.0F) > pow(step_speed, 2.0F)) {
 			struct Sound_wav* footstep = (struct Sound_wav*[]) {
 				&sound_footstep1, &sound_footstep2, &sound_footstep3, &sound_footstep4,
 				&sound_wade1,	  &sound_wade2,		&sound_wade3,	  &sound_wade4,
@@ -1225,7 +1350,7 @@ int player_move(struct Player* p, float fsynctics, int id) {
 
 			p->sound.feet_started = window_time();
 		}
-		if(window_time() - p->sound.feet_started_cycle > (p->input.keys.sprint ? (0.5F / 1.3F) : 0.5F)) {
+		if(window_time() - p->sound.feet_started_cycle > (p->input.keys.sprint ? (step / 1.3F) : step)) {
 			p->sound.feet_started_cycle = window_time();
 			p->sound.feet_cylce = !p->sound.feet_cylce;
 		}

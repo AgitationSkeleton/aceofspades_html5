@@ -134,6 +134,24 @@ static int playertable_sort(const void* a, const void* b) {
 	return bb->score - aa->score;
 }
 
+// a tool the player may hold now: not switched off by the host (games hosted in the browser), and
+// not empty (the tool bar and the mouse wheel skip it)
+#ifdef __EMSCRIPTEN__
+#define TOOL_SHOWN(t) web_tool_allowed(t)
+#else
+#define TOOL_SHOWN(t) 1
+#endif
+static int tool_usable(int t) {
+	if(!TOOL_SHOWN(t))
+		return 0;
+	switch(t) {
+		case TOOL_BLOCK: return local_player_blocks > 0;
+		case TOOL_GUN: return local_player_ammo + local_player_ammo_reserved > 0;
+		case TOOL_GRENADE: return local_player_grenades > 0;
+	}
+	return 1;
+}
+
 static void hud_ingame_render3D() {
 	glDepthRange(0.0F, 0.05F);
 
@@ -150,24 +168,49 @@ static void hud_ingame_render3D() {
 
 	if(!network_map_transfer) {
 		if(camera_mode == CAMERAMODE_FPS && players[local_player_id].items_show) {
+			// the first tool: the spade, or for a zombie its arms (pale, bloodied: not a spade)
+			struct kv6_t* first = &model_spade;
+#ifdef __EMSCRIPTEN__
+			if(web_zombie(local_player_id))
+				first = web_zombie_model(&model_playerarms, local_player_id);
+#endif
+			// (in a 0.52 game with the pickaxe: 0.52's order, spade, pickaxe, block, gun, grenade)
+			int pick = WEB_TOOL_OK(TOOL_PICKAXE);
+			float bx = pick ? -3.0F : -2.25F, step = pick ? 1.5F : 0.0F;
 			matrix_identity(matrix_model);
-			matrix_translate(matrix_model, -2.25F, -1.5F - (players[local_player_id].held_item == TOOL_SPADE) * 0.5F,
+			matrix_translate(matrix_model, bx, -1.5F - (players[local_player_id].held_item == TOOL_SPADE) * 0.5F,
 							 -6.0F);
 			matrix_rotate(matrix_model, window_time() * 57.4F, 0.0F, 1.0F, 0.0F);
-			matrix_translate(matrix_model, (model_spade.xpiv - model_spade.xsiz / 2) * 0.05F,
-							 (model_spade.zpiv - model_spade.zsiz / 2) * 0.05F,
-							 (model_spade.ypiv - model_spade.ysiz / 2) * 0.05F);
+			matrix_translate(matrix_model, (first->xpiv - first->xsiz / 2) * 0.05F,
+							 (first->zpiv - first->zsiz / 2) * 0.05F,
+							 (first->ypiv - first->ysiz / 2) * 0.05F);
 			if(players[local_player_id].held_item == TOOL_SPADE) {
 				matrix_scale(matrix_model, 1.5F, 1.5F, 1.5F);
 			}
 			matrix_upload();
-			kv6_render(&model_spade, players[local_player_id].team);
+			if(TOOL_SHOWN(TOOL_SPADE))
+				kv6_render(first, players[local_player_id].team);
 
-			if(local_player_blocks > 0) {
+			if(pick) {
 				matrix_identity(matrix_model);
-				matrix_translate(matrix_model, -2.25F,
+				matrix_translate(matrix_model, bx + 1.5F,
+								 -1.5F - (players[local_player_id].held_item == TOOL_PICKAXE) * 0.5F, -6.0F);
+				matrix_rotate(matrix_model, window_time() * 57.4F, 0.0F, 1.0F, 0.0F);
+				matrix_translate(matrix_model, (model_pickaxe.xpiv - model_pickaxe.xsiz / 2) * 0.05F,
+								 (model_pickaxe.zpiv - model_pickaxe.zsiz / 2) * 0.05F,
+								 (model_pickaxe.ypiv - model_pickaxe.ysiz / 2) * 0.05F);
+				if(players[local_player_id].held_item == TOOL_PICKAXE) {
+					matrix_scale(matrix_model, 1.5F, 1.5F, 1.5F);
+				}
+				matrix_upload();
+				kv6_render(&model_pickaxe, players[local_player_id].team);
+			}
+
+			if(tool_usable(TOOL_BLOCK)) {
+				matrix_identity(matrix_model);
+				matrix_translate(matrix_model, bx,
 								 -1.5F - (players[local_player_id].held_item == TOOL_BLOCK) * 0.5F, -6.0F);
-				matrix_translate(matrix_model, 1.5F, 0.0F, 0.0F);
+				matrix_translate(matrix_model, 1.5F + step, 0.0F, 0.0F);
 				matrix_rotate(matrix_model, window_time() * 57.4F, 0.0F, 1.0F, 0.0F);
 				matrix_translate(matrix_model, (model_block.xpiv - model_block.xsiz / 2) * 0.05F,
 								 (model_block.zpiv - model_block.zsiz / 2) * 0.05F,
@@ -182,7 +225,7 @@ static void hud_ingame_render3D() {
 				kv6_render(&model_block, players[local_player_id].team);
 			}
 
-			if(local_player_ammo + local_player_ammo_reserved > 0) {
+			if(tool_usable(TOOL_GUN)) {
 				struct kv6_t* gun;
 				switch(players[local_player_id].weapon) {
 					default:
@@ -191,9 +234,9 @@ static void hud_ingame_render3D() {
 					case WEAPON_SHOTGUN: gun = &model_shotgun; break;
 				}
 				matrix_identity(matrix_model);
-				matrix_translate(matrix_model, -2.25F, -1.5F - (players[local_player_id].held_item == TOOL_GUN) * 0.5F,
+				matrix_translate(matrix_model, bx, -1.5F - (players[local_player_id].held_item == TOOL_GUN) * 0.5F,
 								 -6.0F);
-				matrix_translate(matrix_model, 3.0F, 0.0F, 0.0F);
+				matrix_translate(matrix_model, 3.0F + step, 0.0F, 0.0F);
 				matrix_rotate(matrix_model, window_time() * 57.4F, 0.0F, 1.0F, 0.0F);
 				matrix_translate(matrix_model, (gun->xpiv - gun->xsiz / 2) * 0.05F, (gun->zpiv - gun->zsiz / 2) * 0.05F,
 								 (gun->ypiv - gun->ysiz / 2) * 0.05F);
@@ -204,11 +247,11 @@ static void hud_ingame_render3D() {
 				kv6_render(gun, players[local_player_id].team);
 			}
 
-			if(local_player_grenades > 0) {
+			if(tool_usable(TOOL_GRENADE)) {
 				matrix_identity(matrix_model);
-				matrix_translate(matrix_model, -2.25F,
+				matrix_translate(matrix_model, bx,
 								 -1.5F - (players[local_player_id].held_item == TOOL_GRENADE) * 0.5F, -6.0F);
-				matrix_translate(matrix_model, 4.5F, 0.0F, 0.0F);
+				matrix_translate(matrix_model, 4.5F + step, 0.0F, 0.0F);
 				matrix_rotate(matrix_model, window_time() * 57.4F, 0.0F, 1.0F, 0.0F);
 				matrix_translate(matrix_model, (model_grenade.xpiv - model_grenade.xsiz / 2) * 0.05F,
 								 (model_grenade.zpiv - model_grenade.zsiz / 2) * 0.05F,
@@ -484,7 +527,7 @@ static void multi_scoreboard(float scalef) {
 		char score_str[16];
 		if(web_mode == WEB_MODE_TDM && web_fraglimit)
 			sprintf(score_str, "%i-%i", web_team_score[t], web_fraglimit);
-		else if(web_mode == WEB_MODE_CTF && limit)
+		else if((web_mode == WEB_MODE_CTF || web_mode == WEB_MODE_BABEL) && limit)
 			sprintf(score_str, "%i-%i", web_team_score[t], limit);
 		else
 			sprintf(score_str, "%i", web_team_score[t]);
@@ -671,6 +714,44 @@ static void zombie_scoreboard(float scalef) {
 }
 #endif
 
+// a player's mark on the map (the colour set already): 0.75's arrow, or in Beta 0.52's look its ring
+// (png/icon.png, 7 x 7; client.exe 0x42bdd5-0x42bfc8 loads it three times and colours the copies
+// white, cyan and red): teammates white, the player cyan with a line 8 blocks long the way they
+// face (0x42a5ab-0x42a7d0). ang: the arrow's turn (it points along (-sin, cos))
+static void hud_player_mark(int k, float x, float y, float scalef, float ang) {
+#ifdef __EMSCRIPTEN__
+	if(web_look052()) {
+		if(k == local_player_id)
+			glColor3f(0.0F, 1.0F, 1.0F);
+		else if(players[k].team == players[local_player_id].team && web_player_color(k) < 0 && !web_lms_shown(k))
+			glColor3f(1.0F, 1.0F, 1.0F);
+		float tw = texture_icon_052.width ? texture_icon_052.width : 1, th = texture_icon_052.height ? texture_icon_052.height : 1;
+		texture_draw_sector(&texture_icon_052, x - 3.5F * scalef, y + 3.5F * scalef, 7.0F * scalef, 7.0F * scalef, 0.0F, 0.0F,
+							7.0F / tw, 7.0F / th);
+		if(k == local_player_id)
+			for(int n = 1; n <= 8; n++)
+				texture_draw_empty(x - sinf(ang) * n * scalef - 0.5F * scalef, y + cosf(ang) * n * scalef + 0.5F * scalef,
+								   scalef, scalef);
+		return;
+	}
+#endif
+	texture_draw_rotated(&texture_player, x, y, 12 * scalef, 12 * scalef, ang);
+}
+
+// Beta 0.52's HUD numbers (png/knumb.png: 24 x 32 digits 0-9, then a dash, one under another;
+// client.exe 0x42bcd7-0x42bd7a), drawn as its HUD drew them (0x42a19e-0x42a379): right is the right
+// edge (align 1) or the left edge (align 0) of the text, along the screen's bottom
+static void hud_knumb(const char* str, float edge, int align, float scalef) {
+	float w = 24.0F * scalef, h = 32.0F * scalef;
+	int n = strlen(str);
+	float x = align ? edge - n * w : edge;
+	for(int i = 0; i < n; i++, x += w) {
+		int g = (str[i] >= '0' && str[i] <= '9') ? str[i] - '0' : 10;
+		float tw = texture_knumb_052.width ? texture_knumb_052.width : 1, th = texture_knumb_052.height ? texture_knumb_052.height : 1;
+		texture_draw_sector(&texture_knumb_052, x, h, w, h, 0.0F, g * 32.0F / th, 24.0F / tw, 32.0F / th);
+	}
+}
+
 static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 	// window_mousemode(camera_mode==CAMERAMODE_SELECTION?WINDOW_CURSOR_ENABLED:WINDOW_CURSOR_DISABLED);
 	hud_active->render_localplayer = players[local_player_id].team != TEAM_SPECTATOR
@@ -812,7 +893,7 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				zombie_scoreboard(scalef);
 				goto scoreboard_done;
 			}
-			if(web_team_count > 2) {
+			if(web_team_count != 2) {   // (3 or 4 teams; Creative's one team: one column)
 				multi_scoreboard(scalef);
 				goto scoreboard_done;
 			}
@@ -1019,10 +1100,19 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 					glColor3f(1, 1, 1);
 				char hp[4];
 				sprintf(hp, "%i", health);
+				int look052 = web_look052();
+				if(look052) {
+					// (Beta 0.52: centred along the bottom, white fading to dark red as health goes:
+					// its colour ~((100 - hp) * 0x10202), client.exe 0x42a30c-0x42a322)
+					int d = 100 - (health < 0 ? 0 : health > 100 ? 100 : health);
+					glColor3ub(255 - d, 255 - 2 * d, 255 - 2 * d);
+					hud_knumb(hp, (settings.window_width - strlen(hp) * 24.0F * scalef) / 2.0F, 0, scalef);
+				} else {
 				font_render(settings.window_width / 2.0F - font_length(53.0F * scalef, hp), 53.0F * scalef,
 							53.0F * scalef, hp);
 				texture_draw(&texture_health, settings.window_width / 2.0F, 44.0F * scalef, 32.0F * scalef,
 							 32.0F * scalef);
+				}
 
 				char item_mini_str[32];
 				struct texture* item_mini;
@@ -1031,6 +1121,7 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				switch(players[local_id].held_item) {
 					default:
 					case TOOL_BLOCK: off = 64 * scalef;
+					case TOOL_PICKAXE:   // (as in 0.52: the pickaxe counts blocks too, client.exe 0x42a1cb)
 					case TOOL_SPADE:
 						item_mini = &texture_block;
 						sprintf(item_mini_str, "%i", is_local ? local_player_blocks : 50);
@@ -1054,7 +1145,14 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 					}
 				}
 
-				if(!web_zombie(local_id)) {   // (a zombie has no blocks or ammo to count)
+				// (a zombie has no ammo to count; its blocks, when zombies can build, it has)
+				int counted = !web_zombie(local_id) || players[local_id].held_item == TOOL_BLOCK;
+				if(counted && look052) {
+					// (Beta 0.52: white digits in the bottom right corner, 4 px in, left of the
+					// palette with the block, no picture: 0x42a177-0x42a19a)
+					glColor3f(1.0F, 1.0F, 1.0F);
+					hud_knumb(item_mini_str, settings.window_width - (off ? off : 4.0F * scalef), 1, scalef);
+				} else if(counted) {
 					texture_draw(item_mini, settings.window_width - 44.0F * scalef - off, 44.0F * scalef, 32.0F * scalef,
 								 32.0F * scalef);
 					font_render(settings.window_width - font_length(53.0F * scalef, item_mini_str) - 44.0F * scalef - off,
@@ -1162,16 +1260,30 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				chat[0][0][l] = 0;
 			}
 
+			// the order of the lines: newest on top (as always), or with the player's setting
+			// (web_chat_flip) newest at the bottom, the lines shown so far counted from the top
+			int rows0 = 0, rows1 = 0;
+			for(int k = 0; k < 6; k++) {
+				if(window_time() - chat_timer[0][k + 1] < 10.0F || chat_input_mode != CHAT_NO_INPUT)
+					rows0 = k + 1;
+				if(window_time() - chat_timer[1][k + 1] < 10.0F)
+					rows1 = k + 1;
+			}
+#ifdef __EMSCRIPTEN__
+			int flip = web_chat_flip;
+#else
+			int flip = 0;
+#endif
 			for(int k = 0; k < 6; k++) {
 				if(window_time() - chat_timer[0][k + 1] < 10.0F || chat_input_mode != CHAT_NO_INPUT) {
 					glColor3ub(red(chat_color[0][k + 1]), green(chat_color[0][k + 1]), blue(chat_color[0][k + 1]));
-					font_render(11.0F * cs, chat_y - 10.0F * cs * k, 8.0F * cs,
+					font_render(11.0F * cs, chat_y - 10.0F * cs * (flip ? rows0 - 1 - k : k), 8.0F * cs,
 								chat[0][k + 1]);
 				}
 
 				if(window_time() - chat_timer[1][k + 1] < 10.0F) {
 					glColor3ub(red(chat_color[1][k + 1]), green(chat_color[1][k + 1]), blue(chat_color[1][k + 1]));
-					font_render(11.0F * cs, kill_y - 10.0F * cs * k,
+					font_render(11.0F * cs, kill_y - 10.0F * cs * (flip ? rows1 - 1 - k : k),
 								8.0F * cs, chat[1][k + 1]);
 				}
 			}
@@ -1241,7 +1353,14 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 #endif
 
 		// draw the minimap
-		if(camera_mode != CAMERAMODE_SELECTION) {
+#ifdef __EMSCRIPTEN__
+		// (not while Tab shows a 3 or 4 team scoreboard: its last column is under the corner map)
+		int multi_board = web_team_count > 2 && web_mode != WEB_MODE_DM && web_mode != WEB_MODE_ZOMBIE
+			&& window_key_down(WINDOW_KEY_TAB);
+#else
+		int multi_board = 0;
+#endif
+		if(camera_mode != CAMERAMODE_SELECTION && !multi_board) {
 			glColor3f(1.0F, 1.0F, 1.0F);
 			// large
 			if(window_key_down(WINDOW_KEY_MAP)) {
@@ -1264,8 +1383,8 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 				web_minimap_objectives(minimap_x, minimap_y, scalef);   // (3 and 4 team Capture the flag)
 
 				if(gamestate.gamemode_type == GAMEMODE_CTF && !web_no_objectives()) {
-					if(!gamestate.gamemode.ctf.team_1_intel) {
-						glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
+					if(!gamestate.gamemode.ctf.team_1_intel && web_intel_shown(1)) {
+						if(WEB_BABEL) glColor3ub(128, 128, 128); else glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
 						texture_draw_rotated(
 							&texture_intel, minimap_x + gamestate.gamemode.ctf.team_1_intel_location.dropped.x * scalef,
 							minimap_y - gamestate.gamemode.ctf.team_1_intel_location.dropped.y * scalef, 12 * scalef,
@@ -1284,8 +1403,8 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 							minimap_y - gamestate.gamemode.ctf.team_1_base.y * scalef, 12 * scalef, 12 * scalef, 0.0F);
 					}
 
-					if(!gamestate.gamemode.ctf.team_2_intel) {
-						glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
+					if(!gamestate.gamemode.ctf.team_2_intel && web_intel_shown(2)) {
+						if(WEB_BABEL) glColor3ub(128, 128, 128); else glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
 						texture_draw_rotated(
 							&texture_intel, minimap_x + gamestate.gamemode.ctf.team_2_intel_location.dropped.x * scalef,
 							minimap_y - gamestate.gamemode.ctf.team_2_intel_location.dropped.y * scalef, 12 * scalef,
@@ -1350,14 +1469,14 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 						if(web_lms_shown(k) && ((int)(window_time() * 3.0F) & 1))
 							glColor3ub(255, 176, 48);   // (the last man standing blinks)
 						float ang = -atan2(players[k].orientation.z, players[k].orientation.x) - HALFPI;
-						texture_draw_rotated(&texture_player, minimap_x + players[k].pos.x * scalef,
-											 minimap_y - players[k].pos.z * scalef, 12 * scalef, 12 * scalef, ang);
+						hud_player_mark(k, minimap_x + players[k].pos.x * scalef,
+										minimap_y - players[k].pos.z * scalef, scalef, ang);
 					}
 				}
 
 				glColor3f(0.0F, 1.0F, 1.0F);
-				texture_draw_rotated(&texture_player, minimap_x + camera_x * scalef, minimap_y - camera_z * scalef,
-									 12 * scalef, 12 * scalef, camera_rot_x + PI);
+				hud_player_mark(local_player_id, minimap_x + camera_x * scalef, minimap_y - camera_z * scalef, scalef,
+								camera_rot_x + PI);
 				glColor3f(1.0F, 1.0F, 1.0F);
 			} else {
 				// minimized, top right
@@ -1401,14 +1520,14 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 						texture_draw_rotated(&texture_medical, settings.window_width - 143 * scalef + tent1_x * scalef,
 											 (585 - tent1_y) * scalef, 12 * scalef, 12 * scalef, 0.0F);
 					}
-					if(!gamestate.gamemode.ctf.team_1_intel) {
+					if(!gamestate.gamemode.ctf.team_1_intel && web_intel_shown(1)) {
 						float intel_x
 							= min(max(gamestate.gamemode.ctf.team_1_intel_location.dropped.x, view_x), view_x + 128.0F)
 							- view_x;
 						float intel_y
 							= min(max(gamestate.gamemode.ctf.team_1_intel_location.dropped.y, view_z), view_z + 128.0F)
 							- view_z;
-						glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
+						if(WEB_BABEL) glColor3ub(128, 128, 128); else glColor3ub(gamestate.team_1.red, gamestate.team_1.green, gamestate.team_1.blue);
 						texture_draw_rotated(&texture_intel, settings.window_width - 143 * scalef + intel_x * scalef,
 											 (585 - intel_y) * scalef, 12 * scalef, 12 * scalef, 0.0F);
 					}
@@ -1423,14 +1542,14 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 						texture_draw_rotated(&texture_medical, settings.window_width - 143 * scalef + tent2_x * scalef,
 											 (585 - tent2_y) * scalef, 12 * scalef, 12 * scalef, 0.0F);
 					}
-					if(!gamestate.gamemode.ctf.team_2_intel) {
+					if(!gamestate.gamemode.ctf.team_2_intel && web_intel_shown(2)) {
 						float intel_x
 							= min(max(gamestate.gamemode.ctf.team_2_intel_location.dropped.x, view_x), view_x + 128.0F)
 							- view_x;
 						float intel_y
 							= min(max(gamestate.gamemode.ctf.team_2_intel_location.dropped.y, view_z), view_z + 128.0F)
 							- view_z;
-						glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
+						if(WEB_BABEL) glColor3ub(128, 128, 128); else glColor3ub(gamestate.team_2.red, gamestate.team_2.green, gamestate.team_2.blue);
 						texture_draw_rotated(&texture_intel, settings.window_width - 143 * scalef + intel_x * scalef,
 											 (585 - intel_y) * scalef, 12 * scalef, 12 * scalef, 0.0F);
 					}
@@ -1492,9 +1611,8 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 							float ang = (k == local_player_id) ?
 								camera_rot_x + PI :
 								-atan2(players[k].orientation.z, players[k].orientation.x) - HALFPI;
-							texture_draw_rotated(&texture_player,
-												 settings.window_width - 143 * scalef + player_x * scalef,
-												 (585 - player_y) * scalef, 12 * scalef, 12 * scalef, ang);
+							hud_player_mark(k, settings.window_width - 143 * scalef + player_x * scalef,
+											(585 - player_y) * scalef, scalef, ang);
 						}
 					}
 				}
@@ -1596,29 +1714,28 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 
 static void hud_ingame_scroll(double yoffset) {
 	if(camera_mode == CAMERAMODE_FPS && yoffset != 0.0F) {
-		int h = players[local_player_id].held_item;
+		// the tools in the bar's order (0.52 games with the pickaxe: spade, pickaxe, block, gun, grenade)
+		static const int order[5] = {TOOL_SPADE, TOOL_PICKAXE, TOOL_BLOCK, TOOL_GUN, TOOL_GRENADE};
+		int h = players[local_player_id].held_item, i = 0;
 		if(!players[local_player_id].items_show)
 			local_player_lasttool = h;
-		h += (yoffset < 0) ? 1 : -1;
-		if(h < 0)
-			h = 3;
-		if(h == TOOL_BLOCK && local_player_blocks == 0)
-			h += (yoffset < 0) ? 1 : -1;
-		if(h == TOOL_GUN && local_player_ammo + local_player_ammo_reserved == 0)
-			h += (yoffset < 0) ? 1 : -1;
-		if(h == TOOL_GRENADE && local_player_grenades == 0)
-			h += (yoffset < 0) ? 1 : -1;
-		if(h > 3)
-			h = 0;
-#ifdef __EMSCRIPTEN__
-		for(int n = 0; n < 4 && !web_tool_allowed(h); n++) {   // (tools switched off by the host)
-			h += (yoffset < 0) ? 1 : -1;
-			if(h < 0)
-				h = 3;
-			if(h > 3)
-				h = 0;
+		for(int n = 0; n < 5; n++)
+			if(order[n] == h)
+				i = n;
+		for(int n = 0; n < 5; n++) {
+			i = (i + ((yoffset < 0) ? 1 : 4)) % 5;
+			int t = order[i];
+			if(t == TOOL_BLOCK && local_player_blocks == 0)
+				continue;
+			if(t == TOOL_GUN && local_player_ammo + local_player_ammo_reserved == 0)
+				continue;
+			if(t == TOOL_GRENADE && local_player_grenades == 0)
+				continue;
+			if(!WEB_TOOL_OK(t))   // (tools switched off by the host; the pickaxe outside 0.52 games)
+				continue;
+			h = t;
+			break;
 		}
-#endif
 		players[local_player_id].held_item = h;
 		sound_create(SOUND_LOCAL, &sound_switch, 0.0F, 0.0F, 0.0F);
 		player_on_held_item_change(players + local_player_id);
@@ -1627,10 +1744,12 @@ static void hud_ingame_scroll(double yoffset) {
 
 static double last_x, last_y;
 static void hud_ingame_mouselocation(double x, double y) {
+	// (the chat line too: the browser lets go of the pointer for it, and the free cursor's
+	// position is not the locked one: taken as a movement it flung the view)
 #ifdef __EMSCRIPTEN__
-	if(show_exit || web_paused) {
+	if(show_exit || web_paused || chat_input_mode != CHAT_NO_INPUT) {
 #else
-	if(show_exit) {
+	if(show_exit || chat_input_mode != CHAT_NO_INPUT) {
 #endif
 		last_x = x;
 		last_y = y;
@@ -2006,35 +2125,28 @@ static void hud_ingame_keyboard_impl(int key, int action, int mods, int internal
 
 			if(screen_current == SCREEN_NONE && camera_mode == CAMERAMODE_FPS) {
 				unsigned char tool_switch = 0;
-				switch(key) {
-					case WINDOW_KEY_TOOL1:
-						if(players[local_player_id].held_item != TOOL_SPADE && WEB_TOOL_OK(TOOL_SPADE)) {
-							local_player_lasttool = players[local_player_id].held_item;
-							players[local_player_id].held_item = TOOL_SPADE;
-							tool_switch = 1;
-						}
-						break;
-					case WINDOW_KEY_TOOL2:
-						if(players[local_player_id].held_item != TOOL_BLOCK && WEB_TOOL_OK(TOOL_BLOCK)) {
-							local_player_lasttool = players[local_player_id].held_item;
-							players[local_player_id].held_item = TOOL_BLOCK;
-							tool_switch = 1;
-						}
-						break;
-					case WINDOW_KEY_TOOL3:
-						if(players[local_player_id].held_item != TOOL_GUN && WEB_TOOL_OK(TOOL_GUN)) {
-							local_player_lasttool = players[local_player_id].held_item;
-							players[local_player_id].held_item = TOOL_GUN;
-							tool_switch = 1;
-						}
-						break;
-					case WINDOW_KEY_TOOL4:
-						if(players[local_player_id].held_item != TOOL_GRENADE && WEB_TOOL_OK(TOOL_GRENADE)) {
-							local_player_lasttool = players[local_player_id].held_item;
-							players[local_player_id].held_item = TOOL_GRENADE;
-							tool_switch = 1;
-						}
-						break;
+				// the number keys pick a slot: 1 spade, 2 block, 3 gun, 4 grenade (5 the pickaxe); in a 0.52
+				// game with the pickaxe, 0.52's order: 1 spade, 2 pickaxe, 3 block, 4 gun, 5 grenade
+				int slot = key == WINDOW_KEY_TOOL1 ? 0 : key == WINDOW_KEY_TOOL2 ? 1 : key == WINDOW_KEY_TOOL3 ? 2
+					: key == WINDOW_KEY_TOOL4 ? 3
+#ifdef __EMSCRIPTEN__
+					: key == WINDOW_KEY_TOOL5 ? 4
+#endif
+					: -1;
+				if(slot >= 0) {
+#ifdef __EMSCRIPTEN__
+					static const int classic[5] = {TOOL_SPADE, TOOL_BLOCK, TOOL_GUN, TOOL_GRENADE, TOOL_PICKAXE};
+					static const int beta[5] = {TOOL_SPADE, TOOL_PICKAXE, TOOL_BLOCK, TOOL_GUN, TOOL_GRENADE};
+					int tool = (WEB_TOOL_OK(TOOL_PICKAXE) ? beta : classic)[slot];
+#else
+					static const int classic[4] = {TOOL_SPADE, TOOL_BLOCK, TOOL_GUN, TOOL_GRENADE};
+					int tool = classic[slot];
+#endif
+					if(players[local_player_id].held_item != tool && WEB_TOOL_OK(tool)) {
+						local_player_lasttool = players[local_player_id].held_item;
+						players[local_player_id].held_item = tool;
+						tool_switch = 1;
+					}
 				}
 
 				if(tool_switch) {
@@ -2049,12 +2161,23 @@ static void hud_ingame_keyboard_impl(int key, int action, int mods, int internal
 					chat_add(0, 0x0000FF, "Nobody changes team in Zombie Infection");
 					return;
 				}
+				if(key == WINDOW_KEY_CHANGETEAM && web_mode == WEB_MODE_DM) {   // (free-for-all: no teams to pick)
+					chat_add(0, 0x0000FF, "Free-for-all has no teams");
+					return;
+				}
+				if(key == WINDOW_KEY_CHANGETEAM && web_one_team()) {
+					chat_add(0, 0x0000FF, "Everybody is on one team");
+					return;
+				}
 #endif
 				if(key == WINDOW_KEY_CHANGETEAM) {
 					screen_current = SCREEN_TEAM_SELECT;
 					return;
 				}
 				if(key == WINDOW_KEY_CHANGEWEAPON) {
+					// (nothing to choose with one gun allowed: 0.52's rifle only, or the host's switches)
+					if(WEB_WEAPON_SHOWN(WEAPON_RIFLE) + WEB_WEAPON_SHOWN(WEAPON_SMG) + WEB_WEAPON_SHOWN(WEAPON_SHOTGUN) <= 1)
+						return;
 					screen_current = SCREEN_GUN_SELECT;
 					return;
 				}
@@ -2258,6 +2381,15 @@ static void hud_ingame_touch(void* finger, int action, float x, float y, float d
 	}
 
 	if(screen_current == SCREEN_TEAM_SELECT && action == TOUCH_UP) {
+#ifdef __EMSCRIPTEN__
+		if(web_team_count > 2) {   // (3 and 4 team games: a column per team, as drawn)
+			static const int keys[4] = {WINDOW_KEY_SELECT1, WINDOW_KEY_SELECT2, WINDOW_KEY_SELECT3, WINDOW_KEY_SELECT4};
+			int t = (int)(x * web_team_count / settings.window_width);
+			if(t >= 0 && t < web_team_count && t < 4)
+				hud_ingame_keyboard(keys[t], WINDOW_PRESS, 0, 0);
+			return;
+		}
+#endif
 		if(x < settings.window_width / 3)
 			hud_ingame_keyboard(WINDOW_KEY_TOOL1, WINDOW_PRESS, 0, 0);
 		if(x > settings.window_width / 3 * 2)

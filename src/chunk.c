@@ -159,6 +159,35 @@ void chunk_draw_visible() {
 		chunk_render(chunks_draw + k);
 }
 
+#ifdef __EMSCRIPTEN__
+/*
+	Browser build: the greedy mesher asks for each block's colour and its neighbours' solidity many
+	times over. A colour was a binary search of the chunk's block list (bsearch, a compare callback
+	per step) and a solidity test two divisions and a bit lookup: most of a chunk's build time, and
+	the map is 1024 chunks. Both are read into tables once per chunk (the chunk, plus a block round
+	it for solidity), then looked up. The answers are libvxl's own: colour 0 where the list has no
+	entry. Anything outside the tables still goes to libvxl. (Single-threaded build: one table.)
+*/
+#define MESH_DEPTH 64
+struct chunk_mesh_cache {
+	int start_x, start_z;
+	uint32_t color[MESH_DEPTH][CHUNK_SIZE][CHUNK_SIZE];		 // [depth][z][x]
+	uint8_t air[MESH_DEPTH][CHUNK_SIZE + 2][CHUNK_SIZE + 2]; // [y][z + 1][x + 1]
+};
+static struct chunk_mesh_cache chunk_mesh_table;
+static struct chunk_mesh_cache* mesh_cache = NULL; // set while a chunk is meshed
+
+// x, z as the mesher passes them (0 .. map size, wrapped by the callee) to the table's -1 .. 16
+static inline int mesh_local(uint32_t v, int start, int size) {
+	int l = (int)v - start + 1;
+	if(l < 0)
+		l += size;
+	else if(l >= size)
+		l -= size;
+	return l;
+}
+#endif
+
 static __attribute__((always_inline)) inline bool solid_array_isair(struct libvxl_chunk_copy* blocks, uint32_t x,
 																	int32_t y, uint32_t z) {
 	if(y < 0)
@@ -166,8 +195,56 @@ static __attribute__((always_inline)) inline bool solid_array_isair(struct libvx
 	if(y >= map_size_y)
 		return true;
 
+#ifdef __EMSCRIPTEN__
+	if(mesh_cache) {
+		int lx = mesh_local(x, mesh_cache->start_x, map_size_x);
+		int lz = mesh_local(z, mesh_cache->start_z, map_size_z);
+		if((unsigned)lx < CHUNK_SIZE + 2 && (unsigned)lz < CHUNK_SIZE + 2 && y < MESH_DEPTH)
+			return mesh_cache->air[y][lz][lx];
+	}
+#endif
 	return !libvxl_copy_chunk_is_solid(blocks, x % map_size_x, z % map_size_z, map_size_y - 1 - y);
 }
+
+// a block's colour (libvxl_copy_chunk_get_color's arguments: x, map row, depth from the top)
+static __attribute__((always_inline)) inline uint32_t chunk_block_color(struct libvxl_chunk_copy* blocks, size_t x,
+																		size_t z, size_t depth) {
+#ifdef __EMSCRIPTEN__
+	if(mesh_cache) {
+		size_t lx = x - mesh_cache->start_x, lz = z - mesh_cache->start_z;
+		if(lx < CHUNK_SIZE && lz < CHUNK_SIZE && depth < MESH_DEPTH)
+			return mesh_cache->color[depth][lz][lx];
+	}
+#endif
+	return libvxl_copy_chunk_get_color(blocks, x, z, depth);
+}
+
+#ifdef __EMSCRIPTEN__
+static struct chunk_mesh_cache* chunk_mesh_cache_fill(struct libvxl_chunk_copy* blocks, int start_x, int start_z) {
+	struct chunk_mesh_cache* c = &chunk_mesh_table;
+	if(map_size_y > MESH_DEPTH || map_size_x < CHUNK_SIZE + 2 || map_size_z < CHUNK_SIZE + 2)
+		return NULL;
+	c->start_x = start_x;
+	c->start_z = start_z;
+	memset(c->color, 0, sizeof(c->color));
+	for(size_t k = 0; k < blocks->blocks_sorted_count; k++) {
+		struct libvxl_block* blk = blocks->blocks_sorted + k;
+		size_t lx = key_getx(blk->position) - start_x, lz = key_gety(blk->position) - start_z;
+		size_t d = key_getz(blk->position);
+		if(lx < CHUNK_SIZE && lz < CHUNK_SIZE && d < MESH_DEPTH)
+			c->color[d][lz][lx] = blk->color & 0xFFFFFF;
+	}
+	for(int lz = 0; lz < CHUNK_SIZE + 2; lz++) {
+		uint32_t z = (start_z + lz - 1 + map_size_z) % map_size_z;
+		for(int lx = 0; lx < CHUNK_SIZE + 2; lx++) {
+			uint32_t x = (start_x + lx - 1 + map_size_x) % map_size_x;
+			for(int y = 0; y < map_size_y; y++)
+				c->air[y][lz][lx] = !libvxl_copy_chunk_is_solid(blocks, x, z, map_size_y - 1 - y);
+		}
+	}
+	return c;
+}
+#endif
 
 static __attribute__((always_inline)) inline float solid_sunblock(struct libvxl_chunk_copy* blocks, uint32_t x,
 																  uint32_t y, uint32_t z) {
@@ -256,7 +333,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 						*max_height = y;
 					}
 
-					uint32_t col = libvxl_copy_chunk_get_color(blocks, x, z, map_size_y - 1 - y);
+					uint32_t col = chunk_block_color(blocks, x, z, map_size_y - 1 - y);
 					int r = blue(col);
 					int g = green(col);
 					int b = red(col);
@@ -269,7 +346,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 
 							for(int a = 1; a < map_size_y - y; a++) {
 								if(!solid_array_isair(blocks, x, y + a, z)
-								   && libvxl_copy_chunk_get_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
+								   && chunk_block_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
 								   && checked_voxels2[0][y + a + (x - start_x) * map_size_y] == 0
 								   && ((z == 0 && solid_array_isair(blocks, x, y + a, map_size_z - 1))
 									   || (z > 0 && solid_array_isair(blocks, x, y + a, z - 1))))
@@ -282,7 +359,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 								int a;
 								for(a = 0; a < len_y; a++) {
 									if(solid_array_isair(blocks, x + b, y + a, z)
-									   || libvxl_copy_chunk_get_color(blocks, x + b, z, map_size_y - 1 - (y + a)) != col
+									   || chunk_block_color(blocks, x + b, z, map_size_y - 1 - (y + a)) != col
 									   || checked_voxels2[0][y + a + (x + b - start_x) * map_size_y] != 0
 									   || !((z == 0 && solid_array_isair(blocks, x + b, y + a, map_size_z - 1))
 											|| (z > 0 && solid_array_isair(blocks, x + b, y + a, z - 1))))
@@ -312,7 +389,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 
 							for(int a = 1; a < map_size_y - y; a++) {
 								if(!solid_array_isair(blocks, x, y + a, z)
-								   && libvxl_copy_chunk_get_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
+								   && chunk_block_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
 								   && checked_voxels2[1][y + a + (x - start_x) * map_size_y] == 0
 								   && ((z == map_size_z - 1 && solid_array_isair(blocks, x, y + a, 0))
 									   || (z < map_size_z - 1 && solid_array_isair(blocks, x, y + a, z + 1))))
@@ -325,7 +402,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 								int a;
 								for(a = 0; a < len_y; a++) {
 									if(solid_array_isair(blocks, x + b, y + a, z)
-									   || libvxl_copy_chunk_get_color(blocks, x + b, z, map_size_y - 1 - (y + a)) != col
+									   || chunk_block_color(blocks, x + b, z, map_size_y - 1 - (y + a)) != col
 									   || checked_voxels2[1][y + a + (x + b - start_x) * map_size_y] != 0
 									   || !((z == map_size_z - 1 && solid_array_isair(blocks, x + b, y + a, 0))
 											|| (z < map_size_z - 1 && solid_array_isair(blocks, x + b, y + a, z + 1))))
@@ -363,7 +440,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 						*max_height = y;
 					}
 
-					unsigned int col = libvxl_copy_chunk_get_color(blocks, x, z, map_size_y - 1 - y);
+					unsigned int col = chunk_block_color(blocks, x, z, map_size_y - 1 - y);
 					int r = blue(col);
 					int g = green(col);
 					int b = red(col);
@@ -376,7 +453,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 
 							for(int a = 1; a < map_size_y - y; a++) {
 								if(!solid_array_isair(blocks, x, y + a, z)
-								   && libvxl_copy_chunk_get_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
+								   && chunk_block_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
 								   && checked_voxels2[0][y + a + (z - start_z) * map_size_y] == 0
 								   && ((x == 0 && solid_array_isair(blocks, map_size_x - 1, y + a, z))
 									   || (x > 0 && solid_array_isair(blocks, x - 1, y + a, z))))
@@ -389,7 +466,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 								int a;
 								for(a = 0; a < len_y; a++) {
 									if(solid_array_isair(blocks, x, y + a, z + b)
-									   || libvxl_copy_chunk_get_color(blocks, x, z + b, map_size_y - 1 - (y + a)) != col
+									   || chunk_block_color(blocks, x, z + b, map_size_y - 1 - (y + a)) != col
 									   || checked_voxels2[0][y + a + (z + b - start_z) * map_size_y] != 0
 									   || !((x == 0 && solid_array_isair(blocks, map_size_x - 1, y + a, z + b))
 											|| (x > 0 && solid_array_isair(blocks, x - 1, y + a, z + b))))
@@ -419,7 +496,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 
 							for(int a = 1; a < map_size_y - y; a++) {
 								if(!solid_array_isair(blocks, x, y + a, z)
-								   && libvxl_copy_chunk_get_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
+								   && chunk_block_color(blocks, x, z, map_size_y - 1 - (y + a)) == col
 								   && checked_voxels2[1][y + a + (z - start_z) * map_size_y] == 0
 								   && ((x == map_size_x - 1 && solid_array_isair(blocks, 0, y + a, z))
 									   || (x < map_size_x - 1 && solid_array_isair(blocks, x + 1, y + a, z))))
@@ -432,7 +509,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 								int a;
 								for(a = 0; a < len_y; a++) {
 									if(solid_array_isair(blocks, x, y + a, z + b)
-									   || libvxl_copy_chunk_get_color(blocks, x, z + b, map_size_y - 1 - (y + a)) != col
+									   || chunk_block_color(blocks, x, z + b, map_size_y - 1 - (y + a)) != col
 									   || checked_voxels2[1][y + a + (z + b - start_z) * map_size_y] != 0
 									   || !((x == map_size_x - 1 && solid_array_isair(blocks, 0, y + a, z + b))
 											|| (x < map_size_x - 1 && solid_array_isair(blocks, x + 1, y + a, z + b))))
@@ -470,7 +547,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 						*max_height = y;
 					}
 
-					unsigned int col = libvxl_copy_chunk_get_color(blocks, x, z, map_size_y - 1 - y);
+					unsigned int col = chunk_block_color(blocks, x, z, map_size_y - 1 - y);
 					int r = blue(col);
 					int g = green(col);
 					int b = red(col);
@@ -482,7 +559,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 
 							for(int a = 1; a < (start_x + CHUNK_SIZE - x); a++) {
 								if(!solid_array_isair(blocks, x + a, y, z)
-								   && libvxl_copy_chunk_get_color(blocks, x + a, z, map_size_y - 1 - y) == col
+								   && chunk_block_color(blocks, x + a, z, map_size_y - 1 - y) == col
 								   && checked_voxels[0][(x + a - start_x) + (z - start_z) * CHUNK_SIZE] == 0
 								   && (y == map_size_y - 1 || solid_array_isair(blocks, x + a, y + 1, z)))
 									len_x++;
@@ -494,7 +571,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 								int a;
 								for(a = 0; a < len_x; a++) {
 									if(solid_array_isair(blocks, x + a, y, z + b)
-									   || libvxl_copy_chunk_get_color(blocks, x + a, z + b, map_size_y - 1 - y) != col
+									   || chunk_block_color(blocks, x + a, z + b, map_size_y - 1 - y) != col
 									   || checked_voxels[0][(x + a - start_x) + (z + b - start_z) * CHUNK_SIZE] != 0
 									   || !(y == map_size_y - 1 || solid_array_isair(blocks, x + a, y + 1, z + b)))
 										break;
@@ -523,7 +600,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 
 							for(int a = 1; a < (start_x + CHUNK_SIZE - x); a++) {
 								if(!solid_array_isair(blocks, x + a, y, z)
-								   && libvxl_copy_chunk_get_color(blocks, x + a, z, map_size_y - 1 - y) == col
+								   && chunk_block_color(blocks, x + a, z, map_size_y - 1 - y) == col
 								   && checked_voxels[1][(x + a - start_x) + (z - start_z) * CHUNK_SIZE] == 0
 								   && (y > 0 && solid_array_isair(blocks, x + a, y - 1, z)))
 									len_x++;
@@ -535,7 +612,7 @@ void chunk_generate_greedy(struct libvxl_chunk_copy* blocks, size_t start_x, siz
 								int a;
 								for(a = 0; a < len_x; a++) {
 									if(solid_array_isair(blocks, x + a, y, z + b)
-									   || libvxl_copy_chunk_get_color(blocks, x + a, z + b, map_size_y - 1 - y) != col
+									   || chunk_block_color(blocks, x + a, z + b, map_size_y - 1 - y) != col
 									   || checked_voxels[1][(x + a - start_x) + (z + b - start_z) * CHUNK_SIZE] != 0
 									   || !(y > 0 && solid_array_isair(blocks, x + a, y - 1, z + b)))
 										break;
@@ -836,9 +913,11 @@ static void chunk_web_build(struct chunk* c) {
 	struct libvxl_chunk_copy blocks;
 	map_copy_blocks(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE);
 
-	if(settings.greedy_meshing)
+	if(settings.greedy_meshing) {
+		mesh_cache = chunk_mesh_cache_fill(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE);
 		chunk_generate_greedy(&blocks, c->x * CHUNK_SIZE, c->y * CHUNK_SIZE, &result.tesselator, &result.max_height);
-	else
+		mesh_cache = NULL;
+	} else
 		chunk_generate_naive(&blocks, &result.tesselator, &result.max_height, settings.ambient_occlusion);
 
 	size_t chunk_x = c->x * CHUNK_SIZE;

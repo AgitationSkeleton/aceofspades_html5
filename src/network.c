@@ -42,6 +42,7 @@
 void (*packets[256])(void* data, int len) = {NULL};
 
 int network_connected = 0;
+static int network_color_resend = 0;   // (the colour kept across a respawn goes to the server)
 int network_logged_in = 0;
 int network_map_transfer = 0;
 int network_received_packets = 0;
@@ -94,7 +95,7 @@ static void printJoinMsg(int team, char* name) {
 	}
 	char s[64];
 #ifdef __EMSCRIPTEN__
-	if(web_mode == WEB_MODE_DM && team != TEAM_SPECTATOR)
+	if((web_mode == WEB_MODE_DM || web_one_team()) && team != TEAM_SPECTATOR)
 		sprintf(s, "%s joined the game", name);   // (free-for-all: no teams)
 	else
 #endif
@@ -216,7 +217,47 @@ void read_PacketChatMessage(void* data, int len) {
 #ifdef __EMSCRIPTEN__
 	if(p->chat_type == CHAT_SYSTEM)
 		web_weapon_chat(m);
+	else
+		web_chat_sound();   // (a player's line: Beta 0.52's chat sound, if the player wants it)
 #endif
+}
+
+// Your own blocks show at once (as in the classic game), before the server's echo: with lag you
+// stepped onto a block that was not there yet and fell. One the server has not confirmed within 2 s
+// (refused, or lost) goes again and the block comes back to you.
+static struct { int x, y, z; float t; } build_pending[16];
+static int build_pending_n = 0;
+void network_predict_build(int x, int y, int z) {
+	if(!map_isair(x, y, z) || build_pending_n >= 16)
+		return;
+	map_set(x, y, z, players[local_player_id].block.red | (players[local_player_id].block.green << 8)
+			   | (players[local_player_id].block.blue << 16));
+	sound_create(SOUND_WORLD, &sound_build, x + 0.5F, y + 0.5F, z + 0.5F);
+	build_pending[build_pending_n].x = x;
+	build_pending[build_pending_n].y = y;
+	build_pending[build_pending_n].z = z;
+	build_pending[build_pending_n].t = window_time();
+	build_pending_n++;
+}
+static void build_confirmed(int x, int y, int z) {
+	for(int k = 0; k < build_pending_n; k++)
+		if(build_pending[k].x == x && build_pending[k].y == y && build_pending[k].z == z) {
+			build_pending[k] = build_pending[--build_pending_n];
+			return;
+		}
+}
+static void build_expire(void) {
+	for(int k = 0; k < build_pending_n;) {
+		if(window_time() - build_pending[k].t > 2.0F) {
+			if(!map_isair(build_pending[k].x, build_pending[k].y, build_pending[k].z)) {
+				map_set(build_pending[k].x, build_pending[k].y, build_pending[k].z, 0xFFFFFFFF);
+				if(local_player_blocks < 50)
+					local_player_blocks++;
+			}
+			build_pending[k] = build_pending[--build_pending_n];
+		} else
+			k++;
+	}
 }
 
 void read_PacketBlockAction(void* data, int len) {
@@ -260,6 +301,8 @@ void read_PacketBlockAction(void* data, int len) {
 			break;
 		case ACTION_BUILD:
 			if(p->player_id < PLAYERS_MAX) {
+				if(p->player_id == local_player_id)
+					build_confirmed(p->x, 63 - p->z, p->y);
 				bool play_sound = map_isair(p->x, 63 - p->z, p->y);
 
 				map_set(p->x, 63 - p->z, p->y,
@@ -332,7 +375,7 @@ void read_PacketStateData(void* data, int len) {
 	local_player_id = p->player_id;
 	local_player_health = 100;
 	local_player_blocks = 50;
-	local_player_grenades = 3;
+	local_player_grenades = web_v052_rule(V052_AMMO) ? 2 : 3;   // (0.52: two, docs/AOS-052.md)
 	weapon_set(false);
 
 	players[local_player_id].block.red = 111;
@@ -441,9 +484,18 @@ void read_PacketCreatePlayer(void* data, int len) {
 		players[p->player_id].orientation.y = players[p->player_id].orientation_smooth.y = 0.0F;
 		players[p->player_id].orientation.z = players[p->player_id].orientation_smooth.z = 0.0F;
 
+		// (the player's own colour stays across a respawn, as in the classic game, and the server
+		// is told it again: it was reset to grey here only, and blocks placed after a respawn were
+		// stored in the old colour, which a rejoin then showed)
+		int keep = p->player_id == local_player_id && players[p->player_id].block.packed != 0;
+		unsigned int kept = players[p->player_id].block.packed;
 		players[p->player_id].block.red = 111;
 		players[p->player_id].block.green = 111;
 		players[p->player_id].block.blue = 111;
+		if(keep) {
+			players[p->player_id].block.packed = kept;
+			network_color_resend = 1;
+		}
 		players[p->player_id].ammo = weapon_ammo(p->weapon);
 		players[p->player_id].ammo_reserved = weapon_ammo_reserved(p->weapon);
 		if(p->player_id == local_player_id) {
@@ -456,9 +508,16 @@ void read_PacketCreatePlayer(void* data, int len) {
 			camera_rot_x = (p->team == TEAM_1) ? 0.5F * PI : 1.5F * PI;
 			camera_rot_y = 0.5F * PI;
 			network_logged_in = 1;
+			if(network_color_resend) {
+				network_color_resend = 0;
+				network_updateColor();
+			}
+			// (the server put us on the gun: what it was last told goes too, or switching back to the
+			// tool held before a respawn or a new round sent nothing and blocks were refused)
+			network_tool_last = TOOL_GUN;
 			local_player_health = 100;
 			local_player_blocks = 50;
-			local_player_grenades = 3;
+			local_player_grenades = web_v052_rule(V052_AMMO) ? 2 : 3;   // (0.52: two, docs/AOS-052.md)
 			local_player_lasttool = TOOL_GUN;
 			weapon_set(false);
 		}
@@ -605,7 +664,7 @@ void read_PacketWeaponInput(void* data, int len) {
 
 void read_PacketSetTool(void* data, int len) {
 	struct PacketSetTool* p = (struct PacketSetTool*)data;
-	if(p->player_id < PLAYERS_MAX && p->tool < 4) {
+	if(p->player_id < PLAYERS_MAX && (p->tool < 4 || (p->tool == TOOL_PICKAXE && web_v052_rule(V052_PICKAXE)))) {
 		players[p->player_id].held_item = p->tool;
 	}
 }
@@ -720,7 +779,7 @@ void read_PacketRestock(void* data, int len) {
 	struct PacketRestock* p = (struct PacketRestock*)data;
 	local_player_health = 100;
 	local_player_blocks = 50;
-	local_player_grenades = 3;
+	local_player_grenades = web_v052_rule(V052_AMMO) ? 2 : 3;   // (0.52: two, docs/AOS-052.md)
 	weapon_set(true);
 	sound_create(SOUND_LOCAL, &sound_switch, 0.0F, 0.0F, 0.0F);
 }
@@ -792,11 +851,11 @@ void read_PacketIntelCapture(void* data, int len) {
 		switch(players[p->player_id].team) {
 			case TEAM_1:
 				gamestate.gamemode.ctf.team_1_score++;
-				sprintf(capture_str, "%s has captured the %s Intel", players[p->player_id].name, gamestate.team_2.name);
+				sprintf(capture_str, WEB_BABEL ? "%s has captured the %s Flag" : "%s has captured the %s Intel", players[p->player_id].name, WEB_BABEL ? "Neutral" : gamestate.team_2.name);
 				break;
 			case TEAM_2:
 				gamestate.gamemode.ctf.team_2_score++;
-				sprintf(capture_str, "%s has captured the %s Intel", players[p->player_id].name, gamestate.team_1.name);
+				sprintf(capture_str, WEB_BABEL ? "%s has captured the %s Flag" : "%s has captured the %s Intel", players[p->player_id].name, WEB_BABEL ? "Neutral" : gamestate.team_1.name);
 				break;
 		}
 		sound_create(SOUND_LOCAL, p->winning ? &sound_horn : &sound_pickup, 0.0F, 0.0F, 0.0F);
@@ -829,14 +888,14 @@ void read_PacketIntelDrop(void* data, int len) {
 				gamestate.gamemode.ctf.team_2_intel_location.dropped.x = p->x;
 				gamestate.gamemode.ctf.team_2_intel_location.dropped.y = p->y;
 				gamestate.gamemode.ctf.team_2_intel_location.dropped.z = p->z;
-				sprintf(drop_str, "%s has dropped the %s Intel", players[p->player_id].name, gamestate.team_2.name);
+				sprintf(drop_str, WEB_BABEL ? "%s has dropped the %s Flag" : "%s has dropped the %s Intel", players[p->player_id].name, WEB_BABEL ? "Neutral" : gamestate.team_2.name);
 				break;
 			case TEAM_2:
 				gamestate.gamemode.ctf.team_1_intel = 0;
 				gamestate.gamemode.ctf.team_1_intel_location.dropped.x = p->x;
 				gamestate.gamemode.ctf.team_1_intel_location.dropped.y = p->y;
 				gamestate.gamemode.ctf.team_1_intel_location.dropped.z = p->z;
-				sprintf(drop_str, "%s has dropped the %s Intel", players[p->player_id].name, gamestate.team_1.name);
+				sprintf(drop_str, WEB_BABEL ? "%s has dropped the %s Flag" : "%s has dropped the %s Intel", players[p->player_id].name, WEB_BABEL ? "Neutral" : gamestate.team_1.name);
 				break;
 		}
 		chat_add(0, 0x0000FF, drop_str);
@@ -851,12 +910,12 @@ void read_PacketIntelPickup(void* data, int len) {
 			case TEAM_1:
 				gamestate.gamemode.ctf.team_2_intel = 1; // pickup opposing team's intel
 				gamestate.gamemode.ctf.team_2_intel_location.held.player_id = p->player_id;
-				sprintf(pickup_str, "%s has the %s Intel", players[p->player_id].name, gamestate.team_2.name);
+				sprintf(pickup_str, WEB_BABEL ? "%s has the %s Flag" : "%s has the %s Intel", players[p->player_id].name, WEB_BABEL ? "Neutral" : gamestate.team_2.name);
 				break;
 			case TEAM_2:
 				gamestate.gamemode.ctf.team_1_intel = 1;
 				gamestate.gamemode.ctf.team_1_intel_location.held.player_id = p->player_id;
-				sprintf(pickup_str, "%s has the %s Intel", players[p->player_id].name, gamestate.team_1.name);
+				sprintf(pickup_str, WEB_BABEL ? "%s has the %s Flag" : "%s has the %s Intel", players[p->player_id].name, WEB_BABEL ? "Neutral" : gamestate.team_1.name);
 				break;
 		}
 		chat_add(0, 0x0000FF, pickup_str);
@@ -1058,6 +1117,7 @@ int network_connect(char* ip, int port) {
 		network_disconnect();
 	strncpy(network_connect_ip, ip, sizeof(network_connect_ip) - 1);
 	network_connect_port = port;
+	web_reset_host_state();   // (a server that is not our host never sends "\x01" lines: vanilla rules)
 	web_event("connecting", ip);
 	return network_connect_sub(ip, port, VERSION_075);
 }
@@ -1230,6 +1290,7 @@ int network_connect_string(char* addr) {
 #endif
 
 int network_update() {
+	build_expire();
 #ifdef __EMSCRIPTEN__
 	if(network_connecting && !network_update_connecting()) {
 		chunk_queue_blocks();
@@ -1308,6 +1369,9 @@ int network_update() {
 				struct PacketSetTool t;
 				t.player_id = local_player_id;
 				t.tool = players[local_player_id].held_item;
+				// (the pickaxe is our host's extension: other servers only ever hear of tools 0-3)
+				if(t.tool == TOOL_PICKAXE && !WEB_TOOL_OK(TOOL_PICKAXE))
+					t.tool = TOOL_SPADE;
 				network_send(PACKET_SETTOOL_ID, &t, sizeof(t));
 
 				network_tool_last = players[local_player_id].held_item;

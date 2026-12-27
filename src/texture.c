@@ -54,6 +54,8 @@ struct texture texture_medical;
 struct texture texture_intel;
 struct texture texture_command;
 struct texture texture_tracer;
+struct texture texture_knumb_052;
+struct texture texture_icon_052;
 
 struct texture texture_ui_wait;
 struct texture texture_ui_join;
@@ -159,6 +161,37 @@ int texture_create_buffer(struct texture* t, int width, int height, unsigned cha
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
+
+#ifdef __EMSCRIPTEN__
+// a small image put in the top left corner of a power-of-two texture, pixel for pixel (resizing would
+// smear Beta 0.52's 24 px digits); its own size goes in t->sw, t->sh (draw with texture_draw_sector)
+int texture_create_padded(struct texture* t, char* filename) {
+	int sz = file_size(filename);
+	void* data = file_load(filename);
+	unsigned char* img = NULL;
+	unsigned int iw = 0, ih = 0;
+	int error = lodepng_decode32(&img, &iw, &ih, data, sz);
+	free(data);
+	if(error) {
+		log_warn("Could not load texture (%u): %s", error, lodepng_error_text(error));
+		return 0;
+	}
+	int w = 1, h = 1;
+	while(w < (int)iw)
+		w += w;
+	while(h < (int)ih)
+		h += h;
+	unsigned char* buf = calloc(w * h, 4);
+	CHECK_ALLOCATION_ERROR(buf)
+	for(unsigned int y = 0; y < ih; y++)
+		memcpy(buf + y * w * 4, img + y * iw * 4, iw * 4);
+	free(img);
+	texture_create_buffer(t, w, h, buf, 1);
+	t->sw = iw;
+	t->sh = ih;
+	return 1;
+}
+#endif
 
 void texture_delete(struct texture* t) {
 	if(t->pixels)
@@ -352,6 +385,10 @@ void texture_init() {
 	texture_create(&texture_intel, "png/intel.png");
 	texture_create(&texture_command, "png/command.png");
 	texture_create(&texture_tracer, "png/tracer.png");
+#ifdef __EMSCRIPTEN__
+	texture_create_padded(&texture_knumb_052, "png/052/knumb.png");
+	texture_create_padded(&texture_icon_052, "png/052/icon.png");
+#endif
 
 	texture_create(&texture_ui_wait, "png/ui/wait.png");
 	texture_filter(&texture_ui_wait, TEXTURE_FILTER_LINEAR);

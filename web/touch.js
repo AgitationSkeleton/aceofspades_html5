@@ -25,7 +25,7 @@ const TOUCH = (() => {
   const MIN_HIT = 48;         // CSS px: the smallest a button's touch circle is (Android's 48 dp)
   // status() indexes (web_status)
   const S = { tool: 0, ammo: 1, reserve: 2, blocks: 3, grenades: 4, color: 5, screen: 6, alive: 7, team: 8, camera: 9,
-    chat: 10, aiming: 11, loggedIn: 12, bigMap: 13, connected: 14, weapon: 15, health: 22, teams: 25 };
+    chat: 10, aiming: 11, loggedIn: 12, bigMap: 13, connected: 14, weapon: 15, health: 22, teams: 25, pickaxe: 27 };
 
   // id: [label, kind, shown by default]   kinds: hold (a bit while held), toggle (a latched bit),
   // tap (one action on press), stick
@@ -44,6 +44,7 @@ const TOUCH = (() => {
     tool1: ['BLOCK', 'tap', true],
     tool2: ['GUN', 'tap', true],
     tool3: ['NADE', 'tap', true],
+    tool4: ['AXE', 'tap', true],   // (Beta 0.52's pickaxe: only in 0.52 games with it)
     menu: ['II', 'tap', true],
     map: ['MAP', 'hold', true],
     score: ['TAB', 'hold', true],
@@ -53,13 +54,13 @@ const TOUCH = (() => {
     modern: {
       move: [92, 232, 120], fire: [414, 214, 84], aim: [330, 262, 52], jump: [446, 120, 50], crouch: [380, 130, 42],
       sprint: [190, 280, 40], reload: [322, 196, 42], pick: [322, 196, 42], palette: [262, 270, 42],
-      tool0: [200, 24, 38], tool1: [242, 24, 38], tool2: [284, 24, 38], tool3: [326, 24, 38],
+      tool0: [200, 24, 38], tool1: [242, 24, 38], tool2: [284, 24, 38], tool3: [326, 24, 38], tool4: [368, 24, 38],
       menu: [22, 24, 38], map: [64, 24, 38], score: [106, 24, 38], chat: [148, 24, 38],
     },
     dual: {
       move: [76, 236, 120], look: [404, 236, 120], fire: [430, 122, 70], aim: [354, 150, 46], jump: [302, 262, 44],
       crouch: [302, 210, 40], sprint: [176, 282, 40], reload: [250, 262, 40], pick: [250, 262, 40], palette: [250, 212, 40],
-      tool0: [200, 24, 38], tool1: [242, 24, 38], tool2: [284, 24, 38], tool3: [326, 24, 38],
+      tool0: [200, 24, 38], tool1: [242, 24, 38], tool2: [284, 24, 38], tool3: [326, 24, 38], tool4: [368, 24, 38],
       menu: [22, 24, 38], map: [64, 24, 38], score: [106, 24, 38], chat: [148, 24, 38],
     },
   };
@@ -123,6 +124,8 @@ const TOUCH = (() => {
     }
     shown(id) {
       if (id === 'look') return this.scheme() === 'dual';
+      // (0.52 with no sprint: no RUN button; Module._web_state bit 1024)
+      if (id === 'sprint' && this.o.module?._web_state && (this.o.module._web_state() & 1024)) { this.sprint = false; return false; }
       const b = this.o.profile().touchButtons?.[id];
       return b ? b.on !== false : CONTROLS[id][2];
     }
@@ -175,6 +178,7 @@ const TOUCH = (() => {
         if (!this.editing) {
           if (id === 'reload' && tool !== 2) continue;
           if ((id === 'pick' || id === 'palette') && tool !== 1) continue;
+          if (id === 'tool4' && !(st && st[S.pickaxe])) continue;
         }
         out.push(id);
       }
@@ -314,9 +318,9 @@ const TOUCH = (() => {
     // ---- once a frame: returns { actions, mx, my } ----
     frame(st, dt) {
       this.st = st;
-      this.resize();
       let actions = 0, mx = 0, my = 0;
       if (!this.visible) return { actions, mx, my };
+      this.resize();   // (after: reading the canvas's size can make the browser lay the page out)
       // under the pause menu and the chat box (no status): no controls showing through
       if (!st && !this.editing) { this.g.clearRect(0, 0, this.c.width, this.c.height); return { actions, mx, my }; }
       if (st && st[S.health] < this.lastHealth && this.o.profile().touchVibrate) navigator.vibrate?.(40);

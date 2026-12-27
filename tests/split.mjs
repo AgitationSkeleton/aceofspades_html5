@@ -7,7 +7,7 @@ const AOS_PORT = process.env.AOS_PORT || '8791';   // (the dev relay's port)
 const base = process.argv[2] || `http://localhost:${AOS_PORT}/`;
 const address = process.argv[3] || '127.0.0.1:32899';
 const out = process.argv[4] || 'split.png';
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 // never lock the real mouse: headless Chrome on Windows can clip the desktop cursor
 await page.context().addInitScript(() => {
@@ -32,16 +32,13 @@ await page.goto(base);
 await setPad(0); await setPad(1);
 await page.click('[data-go="s-multi"]');
 await page.click('#s-multi [data-go="s-split"]');
-const dbg = async (t) => console.log(t, await page.$$eval('.slot', (e) => e.map((x) => x.textContent).join(' | ')), '| focus:', await page.evaluate(() => document.activeElement?.textContent));
 await page.waitForTimeout(500);
-await dbg('start');
-await tap(0, 0);
-await dbg('after p0');
-await tap(1, 0);
-await dbg('after p1');
-console.log(await page.$$eval('.slot', (e) => e.map((x) => x.textContent).join(' | ')));
-const joined = await page.$$eval('.slot.on', (e) => e.length);
-ok('two pads joined the lobby', joined === 2);
+// (ShareDoom's way: players 2, each player's controls picked; the two pads)
+ok('two players by default, a row each', await page.evaluate(() => document.getElementById('split-count').value === '2' && document.querySelectorAll('#split-players .split-player').length === 2));
+await page.selectOption('#split-dev0', 'pad0');
+ok('the same controls twice: a warning and no start', await page.evaluate(() => !document.getElementById('split-problem').hidden && document.getElementById('split-direct').disabled));
+await page.selectOption('#split-dev1', 'pad1');
+ok('two pads, one each', await page.evaluate(() => document.getElementById('split-problem').hidden && !document.getElementById('split-direct').disabled));
 await page.click('#split-direct');
 await page.fill('#address', address);
 await page.click('#direct-join');

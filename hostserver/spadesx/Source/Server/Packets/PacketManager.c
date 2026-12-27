@@ -23,6 +23,12 @@ inline uint8_t allow_shot(server_t*  server,
                           vector3f_t shot_eye_pos)
 {
     uint8_t ret = 0;
+#ifdef __EMSCRIPTEN__
+    extern int hit_debug[8];
+    if (!player->primary_fire) hit_debug[4]++;
+    else if (player->item == TOOL_GUN && player->weapon_pellets == 0) hit_debug[5]++;
+    else if (!physics_validate_hit(shot_pos, shot_orien, hit_pos, 5)) hit_debug[6]++;
+#endif
 
     if (player->next_shot_invalid) {
         player->next_shot_invalid = 0;
@@ -30,7 +36,11 @@ inline uint8_t allow_shot(server_t*  server,
     }
 
     if (player->primary_fire && player->reloading == 0 &&
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the pickaxe swings as the spade (0.52 games with it)
+        ((extras_digger(player) && diff_is_older_then(time_now, &player->timers.since_last_shot, NANO_IN_MILLI * 100)) ||
+#else
         ((player->item == TOOL_SPADE && diff_is_older_then(time_now, &player->timers.since_last_shot, NANO_IN_MILLI * 100)) ||
+#endif
          (player->item == TOOL_GUN && player->weapon_pellets != 0)) &&
         player->alive && player_hit->alive && (player->team != player_hit->team || player->allow_team_killing) &&
         (player->allow_killing && server->global_ak) && physics_validate_hit(shot_pos, shot_orien, hit_pos, 5) &&

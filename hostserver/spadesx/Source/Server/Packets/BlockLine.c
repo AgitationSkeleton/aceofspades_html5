@@ -89,7 +89,11 @@ void receive_block_line(server_t* server, player_t* player, stream_t* data)
     }
 #endif
 
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the "fire while sprinting" rule covers every tool
+    if (player->sprinting && !extras_sprint_fire()) {
+#else
     if (player->sprinting) {
+#endif
         return;
     }
 

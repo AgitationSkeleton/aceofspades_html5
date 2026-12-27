@@ -64,7 +64,11 @@ void send_kill_action_packet(server_t* server,
         player->state                        = STATE_WAITING_FOR_RESPAWN;
         switch (player->weapon) {
             case WEAPON_RIFLE:
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the 0.52 rules: 10 + 40
+                player->weapon_reserve  = EXTRAS_RIFLE_RESERVE;
+#else
                 player->weapon_reserve  = 50;
+#endif
                 player->weapon_clip     = 10;
                 player->default_clip    = RIFLE_DEFAULT_CLIP;
                 player->default_reserve = RIFLE_DEFAULT_RESERVE;

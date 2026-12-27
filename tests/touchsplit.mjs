@@ -7,7 +7,7 @@ const AOS_PORT = process.env.AOS_PORT || '8791';   // (the dev relay's port)
 const base = process.argv[2] || `http://localhost:${AOS_PORT}/`;
 const address = process.argv[3] || '127.0.0.1:32899';
 const out = process.argv[4] || '.';
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 const ok = (name, cond, extra = '') => console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' ' + extra : ''}`);
 const stub = () => { Element.prototype.requestPointerLock = function () { return Promise.resolve(); }; };
 
@@ -23,11 +23,9 @@ const stub = () => { Element.prototype.requestPointerLock = function () { return
   await page.click('#s-main >> text=Multiplayer');   // (Splitscreen is in the Multiplayer menu)
   await page.click('#s-multi >> text=Splitscreen');
   await page.waitForTimeout(400);
-  for (const i of [0, 1]) {
-    const box = await page.locator('.slot').nth(i).boundingBox();
-    await tap(box.x + box.width / 2, box.y + box.height / 2);
-  }
-  ok('two touch players joined', (await page.$$eval('.slot.on', (e) => e.map((x) => x.textContent))).every((t) => t.includes('Touch')) && (await page.$$('.slot.on')).length === 2);
+  await page.selectOption('#split-dev0', 'touch');
+  await page.selectOption('#split-dev1', 'touch');
+  ok('two touch players (a touch screen can be shared)', await page.evaluate(() => document.getElementById('split-problem').hidden && !document.getElementById('facing-row').hidden));
   ok('two on one touch screen face each other by default', await page.evaluate(() => document.getElementById('facing').value === 'opposite'));
   await page.click('#split-direct');
   await page.fill('#address', address);

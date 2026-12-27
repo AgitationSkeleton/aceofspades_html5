@@ -2,6 +2,7 @@
 #include <Server/Server.h>
 #include <Util/Checks/PositionChecks.h>
 #include <Util/Checks/VectorChecks.h>
+#include <math.h>
 
 void send_position_packet(server_t* server, player_t* player, float x, float y, float z)
 {
@@ -33,6 +34,11 @@ void receive_position_data(server_t* server, player_t* player, stream_t* data)
         max_jump = 16;   // (flying in Creative is fast)
     }
     max_jump *= extras_boost(player);   // (the Last Man Standing runs half as fast again)
+    // updates come about once a second and, through a busy page or a relayed link, late or two at
+    // once: a player 6 blocks on from the last one was snapped back, over and over ("jumping all
+    // over the place"); only a real teleport is refused now
+    if (player->peer)
+        max_jump = fmaxf(max_jump, 20.0f);
 #endif
     if (distance_in_3d(player->movement.position, position) >= max_jump) {
         send_position_packet(

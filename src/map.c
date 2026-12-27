@@ -442,13 +442,25 @@ static bool falling_blocks_update(void* obj, void* user) {
 }
 
 void map_collapsing_update(float dt) {
+#ifdef __EMSCRIPTEN__
+	// (the browser build has no threads: falling_blocks_worker never ran, so nothing cut off from
+	// the ground ever fell here while the server had it gone. Its work is done here instead, a
+	// few checks a frame; each found structure leaves the map at once, falling_blocks_pivot)
+	for(int n = 0; n < 24 && channel_size(&map_work_queue) > 0; n++) {
+		struct map_work_packet work;
+		channel_await(&map_work_queue, &work);
+		struct map_collapsing collapsing;
+		if(map_update_physics_sub(&collapsing, work.x, work.y, work.z))
+			channel_put(&map_result_queue, &collapsing);
+	}
+#endif
 	size_t drain = channel_size(&map_result_queue);
 
 	for(size_t k = 0; k < drain; k++) {
 		struct map_collapsing res;
 		channel_await(&map_result_queue, &res);
 
-		sound_create(SOUND_WORLD, &sound_debris, res.p.x, res.p.y, res.p.z);
+		sound_create(SOUND_WORLD, WEB_SND(sound_debris), res.p.x, res.p.y, res.p.z);
 
 		entitysys_add(&map_collapsing_structures, &res);
 	}
@@ -513,8 +525,10 @@ void map_init() {
 	channel_create(&map_work_queue, sizeof(struct map_work_packet), 16);
 	channel_create(&map_result_queue, sizeof(struct map_collapsing), 16);
 
+#ifndef __EMSCRIPTEN__   // (no threads in the browser: map_collapsing_update does its work)
 	pthread_t worker;
 	pthread_create(&worker, NULL, falling_blocks_worker, NULL);
+#endif
 }
 
 int map_height_at(int x, int z) {

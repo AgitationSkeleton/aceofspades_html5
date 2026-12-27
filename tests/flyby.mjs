@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 const AOS_PORT = process.env.AOS_PORT || '8791';   // (the dev relay's port)
 
 const outdir = process.argv[2] || '.';
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 const result = (ok, what) => console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
 const errors = [];
 
@@ -50,10 +50,11 @@ const ui = await page.evaluate(() => ({
   relay: AOS.relayUrl(),
 }));
 console.log(JSON.stringify(ui));
-result(ui.connect === 'Join Test Arcade' && ui.split === 'Join Test Arcade', 'one server: "Join Test Arcade" on the main and splitscreen menus');
+result(ui.connect === 'Join Test Arcade' && ui.split === 'Join Test Arcade', 'one server: "Join Test Arcade" in the Multiplayer and splitscreen menus');
 result(!ui.servers && !ui.direct && !ui.relaySetting, 'one server: no server list, join by address or relay setting');
 result(ui.relay === 'ws://localhost:8796/relay', 'one server: a saved relay address is ignored');
 await page.screenshot({ path: `${outdir}/flyby-locked.png` });
+await page.click('[data-go="s-multi"]');   // (the button is in Multiplayer)
 await page.click('#connect');
 await page.waitForTimeout(1500);
 const playing = await page.evaluate(() => ({ src: document.querySelector('#play iframe')?.src || '', flyby: document.getElementById('flyby').hidden }));

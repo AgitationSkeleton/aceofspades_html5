@@ -13,6 +13,7 @@ void web_event(const char* type, const char* detail);
 
 // nonzero while the page's pause menu is open: game input is ignored
 extern int web_paused;
+extern int web_frame_n;   // draw every Nth display frame (web_frame_interval)
 extern int web_map_ready;
 
 // window_time() when the game's chat line opened, or -1
@@ -38,6 +39,8 @@ extern int web_color_override;   // set while drawing a player with their own co
 struct Player;
 // a "\x01..." chat line: handled, never shown
 void web_ext_message(const char* message, int len);
+// a new connection: everything those lines set back to a plain 0.75 game's defaults
+void web_reset_host_state(void);
 // may the local player use this tool (TOOL_*)?
 int web_tool_allowed(int tool);
 #define WEB_TOOL_OK(t) web_tool_allowed(t)
@@ -50,9 +53,11 @@ void web_jump_pressed(void);
 void web_rules_frame(void);
 extern int web_screensaver;
 extern float web_chat_top;      // with touch controls: the top of the screen their button row takes (0..1), else 0
+extern int web_chat_flip;        // chat and kill feed: newest at the bottom (the player's setting)
 extern float web_text_min_px;   // smallest readable text, in canvas pixels (the page's)
 #define web_screensaver_on() web_screensaver   // watching bots (screensaver mode): spectate, camera follows them
-#define WEB_SPADE_DAMAGE(d) (web_mode == WEB_MODE_CREATIVE ? 100 : (d))
+// (0.52 rules: three hits a block, docs/AOS-052.md)
+#define WEB_SPADE_DAMAGE(d) (web_mode == WEB_MODE_CREATIVE ? 100 : web_v052_rule(V052_BLOCKS) ? 34 : (d))
 #define WEB_POS_INTERVAL (web_flying(local_player_id) ? 0.05F : 1.0F)
 // 3 and 4 team games: how many teams, each one's colour (0xRRGGBB, -1: none) and name (NULL: none)
 extern int web_team_count;
@@ -62,6 +67,10 @@ int web_team_rgb(int team);
 const char* web_team_name(int team);
 int web_multi_ctf(void);
 int web_no_objectives(void);
+int web_intel_shown(int team);   // (Babel: one neutral flag)
+#define WEB_BABEL (web_mode == WEB_MODE_BABEL)
+extern int web_ext_host;   // the server is our in-browser host (it sent "M"): it confirms hits ("H")
+#define WEB_SERVER_HITS web_ext_host
 void web_minimap_objectives(float mx, float my, float scalef);
 int web_intel_held_by(int id);
 void web_draw_objectives(void);
@@ -71,6 +80,32 @@ extern int web_env_lava;
 extern int web_sprint_fire;
 // the host's "block physics" rule ("\x01G": bit 1 set = off); other servers: on
 extern int web_block_physics;
+// the host's 0.52 rules ("\x01G": bit 4 set): a game of Ace of Spades Beta 0.52's rules; which of
+// them apply is the line's second number, the V052_* bits (an older host sends none: the first set,
+// V052_LEGACY). Other servers: 0.75. docs/AOS-052.md
+enum {
+	V052_DAMAGE = 1,       // the rifle: head 100, torso 40, arms and legs 25
+	V052_RIFLE_ONLY = 2,   // no SMG or shotgun (the host's weapon rules say so too)
+	V052_NO_SPRINT = 4,
+	V052_FALL = 8,         // fall damage from 0.48, 256 v^3 - 27
+	V052_BLOCKS = 16,      // three hits a block
+	V052_PICKAXE = 32,     // the pickaxe tool (TOOL_PICKAXE, our host only), and the spade digs as 0.52's
+	V052_SPREAD = 64,      // none aiming, 0.01 even from the hip
+	V052_AMMO = 128,       // rifle 10 + 40, two grenades
+	V052_MELEE = 256,      // the spade and the pickaxe hurt players as 0.75's spade does (0.52: never)
+};
+#define V052_LEGACY (V052_DAMAGE | V052_RIFLE_ONLY | V052_NO_SPRINT | V052_FALL | V052_BLOCKS | V052_SPREAD | V052_AMMO)
+int web_v052(void);
+int web_v052_rule(int bit);   // a 0.52 game with this V052_* rule
+// Beta 0.52's look and sound (Settings > General): its HUD digits, map marks and sounds. The
+// player's choice: 0 = 0.75, 1 = 0.52, 2 = as the game (0.52 in 0.52 games)
+int web_look052(void);
+int web_ledge(void);
+int web_one_team(void);
+int web_sprint_climb(void);
+#define WEB_SND(s) (web_look052() ? &s##_052 : &s)   // a sound, or Beta 0.52's own in its look
+// the chat sound (Settings > General, on by default): Beta 0.52's chat.wav as a chat line arrives
+void web_chat_sound(void);
 // the screensaver's smoothed eye of the player it follows (cameracontroller.c, web_api.c)
 void web_screensaver_eye(int k, float* e);
 void web_snow_render(void);
@@ -99,9 +134,12 @@ void web_zombie_rebuild(void);
 #else
 
 #define WEB_WEAPON_SHOWN(w) 1
-#define WEB_TOOL_OK(t) 1
+#define WEB_TOOL_OK(t) ((t) != 4)   // (4: the pickaxe, a browser-host extension)
 #define WEB_SPADE_DAMAGE(d) (d)
 #define WEB_POS_INTERVAL 1.0F
+#define WEB_BABEL 0
+#define WEB_SERVER_HITS 0
+#define web_intel_shown(t) 1
 #define web_team_count 2
 #define web_screensaver_on() 0
 #define web_player_color(id) (-1)
@@ -115,6 +153,11 @@ void web_zombie_rebuild(void);
 #define web_env_lava 0
 #define web_sprint_fire 0
 #define web_block_physics 1
+#define web_v052() 0
+#define web_v052_rule(b) 0
+#define web_look052() 0
+#define WEB_SND(s) (&s)
+#define web_chat_sound()
 #define web_snow_render()
 #define web_zombie(id) 0
 #define web_boost(id) 1.0F

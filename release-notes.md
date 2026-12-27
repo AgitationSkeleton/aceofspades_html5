@@ -1,9 +1,9 @@
-The first release of Ace of Spades HTML5: classic Ace of Spades (0.75) in the browser and as an app.
-
-- **Play anywhere:** the website, or the apps for Windows, macOS, Linux and Android below (the same game, playable offline).
-- **Skirmish** against bots: capture the flag, team deathmatch, deathmatch, Creative and Zombie Infection, with up to four teams.
-- **Random maps:** hills, islands, valleys, archipelagos, floating islands, cities, western towns, trenches, castles and canyons, in normal, tropical, hell and snow themes.
-- **Community maps** from the [aos.party](https://aos.party) repository: browse, save and play them.
-- **Multiplayer:** online rooms (share the link in your address bar), LAN games with no internet, public piqueserver and SpadesX servers.
-- **Splitscreen** for four, with gamepads; two players can face each other across one tablet.
-- **Touch controls**, saved levels with vanilla `.vxl` export, high scores and a screensaver.
+- **Ace of Spades Beta 0.52** as a version choice when hosting: its rules (rifle only, the pickaxe, no sprint and others, each a tick), and its look and sound as a setting; rooms show their version, with a filter.
+- **Splitscreen made simple:** pick how many play and each player's controls and name on one screen, then Skirmish or a server.
+- **Babel with 3 and 4 teams** (one neutral flag), **Creative with 1, 3 or 4 teams**, and new host options: crouch keeps you on ledges, climb while sprinting, zombies can build, a new map each round.
+- **Bots** build stairs and bridges and dig to reach objectives, keep the teams balanced, no longer shoot through walls, and move steadily on ledges.
+- **Blocks cut off from the ground fall** again, as in the original game.
+- **Faster on modest hardware:** less work a frame, maps built three times faster, a smaller download, and Auto resolution lowers itself when the frame rate drops.
+- **Community maps:** subscribe to aos.party maps to keep them offline in Saved maps.
+- Fixes for hit registration and blood, the flag pickup range, block placement after a round, chat flinging the view, and updates no longer interrupting a game.
+- Still plays on regular 0.75 servers (piqueserver and SpadesX) as before.

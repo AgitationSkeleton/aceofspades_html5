@@ -97,6 +97,12 @@ extern struct Sound_wav sound_intro;
 extern struct Sound_wav sound_debris;
 extern struct Sound_wav sound_bounce;
 extern struct Sound_wav sound_impact;
+// Ace of Spades Beta 0.52's own sounds for its look and sound setting, and its chat sound
+// (resources/wav/052, docs/AOS-052.md)
+extern struct Sound_wav sound_rifle_shoot_052;
+extern struct Sound_wav sound_spade_woosh_052;
+extern struct Sound_wav sound_debris_052;
+extern struct Sound_wav sound_chat_052;
 
 void sound_volume(float vol);
 void sound_create_sticky(struct Sound_wav* w, struct Player* player, int player_id);

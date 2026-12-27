@@ -40,6 +40,12 @@ uint8_t block_action_delay_check(server_t* server,
                                  uint8_t   action_type,
                                  uint8_t   ignore_weapon)
 {
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: a game hosted in a browser gets its players' packets in bursts
+    // (a busy page, a relayed link); timed anti-cheat checks then refused real digging, shooting and
+    // building. Players (with a connection) skip them; bots keep them (they pace bot digging)
+    if (player->peer)
+        return 1;
+#endif
     // This is bit of a spaghetti. Will be cleaned up later
     if (ignore_weapon == 0 &&
         ((player->weapon == WEAPON_RIFLE &&

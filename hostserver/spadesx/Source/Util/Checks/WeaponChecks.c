@@ -10,6 +10,12 @@
 
 uint8_t block_action_weapon_checks(server_t* server, player_t* player, uint64_t time_now)
 {
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: a game hosted in a browser gets its players' packets in bursts
+    // (a busy page, a relayed link); timed anti-cheat checks then refused real digging, shooting and
+    // building. Players (with a connection) skip them; bots keep them (they pace bot digging)
+    if (player->peer)
+        return 1;
+#endif
     if (player->weapon_clip == 0 &&
         !diff_is_older_then_dont_update(time_now, player->timers.since_last_primary_weapon_input, 10 * NANO_IN_MILLI))
     {

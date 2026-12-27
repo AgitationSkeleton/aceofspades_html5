@@ -18,7 +18,7 @@ const ok = (name, cond) => console.log(`${cond ? 'PASS' : 'FAIL'} ${name}`);
 // Real local addresses in the codes, as when the host reads codes with its camera (Chrome and
 // Safari only hide them behind .local names when no camera is in use; separate headless
 // contexts cannot resolve those names)
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist']), '--autoplay-policy=no-user-gesture-required',
   '--disable-features=WebRtcHideLocalIpsWithMdns'] });
 async function until(fn, ms) { const t = Date.now(); while (Date.now() - t < ms) { if (await fn().catch(() => false)) return true; await new Promise((r) => setTimeout(r, 400)); } return false; }
 

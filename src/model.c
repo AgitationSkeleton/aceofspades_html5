@@ -48,6 +48,7 @@ struct kv6_t model_semi;
 struct kv6_t model_smg;
 struct kv6_t model_shotgun;
 struct kv6_t model_spade;
+struct kv6_t model_pickaxe;   // (Beta 0.52's, for its pickaxe tool: resources/kv6/052)
 struct kv6_t model_block;
 struct kv6_t model_grenade;
 
@@ -91,6 +92,9 @@ void kv6_init() {
 	kv6_load_file(&model_block, "kv6/block.kv6", 0.05F);
 	model_block.colorize = true;
 	kv6_load_file(&model_grenade, "kv6/grenade.kv6", 0.05F);
+#ifdef __EMSCRIPTEN__
+	kv6_load_file(&model_pickaxe, "kv6/052/pickaxe.kv6", 0.05F);
+#endif
 
 	kv6_load_file(&model_semi_tracer, "kv6/semitracer.kv6", 0.05F);
 	kv6_load_file(&model_smg_tracer, "kv6/smgtracer.kv6", 0.05F);
@@ -113,6 +117,9 @@ void kv6_init() {
 	kv6_check_dimensions(&model_spade, 2.25F);
 	kv6_check_dimensions(&model_block, 2.25F);
 	kv6_check_dimensions(&model_grenade, 2.25F);
+#ifdef __EMSCRIPTEN__
+	kv6_check_dimensions(&model_pickaxe, 2.25F);
+#endif
 }
 
 void kv6_rebuild_complete() {
@@ -131,6 +138,9 @@ void kv6_rebuild_complete() {
 	kv6_rebuild(&model_spade);
 	kv6_rebuild(&model_block);
 	kv6_rebuild(&model_grenade);
+#ifdef __EMSCRIPTEN__
+	kv6_rebuild(&model_pickaxe);
+#endif
 	kv6_rebuild(&model_semi_tracer);
 	kv6_rebuild(&model_smg_tracer);
 	kv6_rebuild(&model_shotgun_tracer);

@@ -35,7 +35,11 @@ block_action_destroy_one(server_t* server, player_t* player, uint8_t action_type
 {
     uint64_t time_now = get_nanos();
     if (!((Z < 62 && gamemode_block_checks(server, X, Y, Z)) &&
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the pickaxe breaks one block as the spade does (0.52 games with it)
+          ((extras_digger(player) && block_action_delay_check(server, player, time_now, action_type, 0)) ||
+#else
           ((player->item == TOOL_SPADE && block_action_delay_check(server, player, time_now, action_type, 0)) ||
+#endif
           (player->item == TOOL_GUN && block_action_weapon_checks(server, player, time_now)))))
     {
         return;
@@ -62,7 +66,11 @@ block_action_destroy_three(server_t* server, player_t* player, uint8_t action_ty
 {
     uint64_t time_now = get_nanos();
     if (!(gamemode_block_checks(server, X, Y, Z) && gamemode_block_checks(server, X, Y, Z + 1) &&
-        gamemode_block_checks(server, X, Y, Z - 1) && block_action_delay_check(server, player, time_now, action_type, 1)) || player->item == TOOL_GUN)
+        gamemode_block_checks(server, X, Y, Z - 1) && block_action_delay_check(server, player, time_now, action_type, 1)) || player->item == TOOL_GUN
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: (the pickaxe never digs three)
+        || player->item == EX_TOOL_PICKAXE
+#endif
+        )
     {
         return;
     }
@@ -93,7 +101,12 @@ void handle_block_action(server_t*  server,
                          uint32_t   Y,
                          uint32_t   Z)
 {
-    if ((distance_in_3d(vectorf_block, player_vector) > 4 && player->item != TOOL_GUN) ||
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: a player's position here can be a second old (see BlockChecks.c)
+    uint32_t reach = player->peer ? 7 : 4;
+#else
+    uint32_t reach = 4;
+#endif
+    if ((distance_in_3d(vectorf_block, player_vector) > reach && player->item != TOOL_GUN) ||
         !valid_pos_v3i(server, vector_block))
     {
         return;

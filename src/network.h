@@ -68,6 +68,7 @@ void read_PacketVersionGet(void* data, int len);
 
 extern void (*packets[256])(void* data, int len);
 extern int network_connected;
+void network_predict_build(int x, int y, int z);
 extern int network_logged_in;
 extern int network_map_transfer;
 extern int network_received_packets;
@@ -318,6 +319,9 @@ struct PacketSetTool {
 #define TOOL_BLOCK 1
 #define TOOL_GUN 2
 #define TOOL_GRENADE 3
+// (our own extension, never sent to other servers: Beta 0.52's pickaxe in a 0.52 game on our host
+// with its pickaxe rule, web_tool_allowed; docs/AOS-052.md)
+#define TOOL_PICKAXE 4
 
 #define PACKET_CHATMESSAGE_ID 17
 struct PacketChatMessage {

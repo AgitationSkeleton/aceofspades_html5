@@ -2,3 +2,6 @@
 *
 # Except this file
 !.gitignore
+# and Ace of Spades Beta 0.52's pickaxe (docs/AOS-052.md)
+!052/
+!052/*.kv6

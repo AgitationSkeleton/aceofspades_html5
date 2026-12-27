@@ -91,6 +91,10 @@ struct Sound_wav sound_empty;
 struct Sound_wav sound_intro;
 
 struct Sound_wav sound_debris;
+struct Sound_wav sound_rifle_shoot_052;
+struct Sound_wav sound_spade_woosh_052;
+struct Sound_wav sound_debris_052;
+struct Sound_wav sound_chat_052;
 struct Sound_wav sound_bounce;
 struct Sound_wav sound_impact;
 
@@ -324,5 +328,13 @@ void sound_init() {
 	sound_load(&sound_debris, "wav/debris.wav", 0.1F, 53.0F);
 	sound_load(&sound_bounce, "wav/bounce.wav", 0.1F, 32.0F);
 	sound_load(&sound_impact, "wav/impact.wav", 0.1F, 53.0F);
+#ifdef __EMSCRIPTEN__
+	// (Beta 0.52's look and sound: its rifle shot, spade swing and falling blocks, from its own wav
+	// folder; and its chat sound, which plays in every game with the chat sound setting)
+	sound_load(&sound_rifle_shoot_052, "wav/052/semishoot.wav", 0.1F, 96.0F);
+	sound_load(&sound_spade_woosh_052, "wav/052/woosh.wav", 0.1F, 32.0F);
+	sound_load(&sound_debris_052, "wav/052/debris.wav", 0.1F, 53.0F);
+	sound_load(&sound_chat_052, "wav/052/chat.wav", 0.1F, 1024.0F);
+#endif
 #endif
 }

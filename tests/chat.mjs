@@ -12,7 +12,7 @@ const address = process.argv[2] || '127.0.0.1:32899';
 const serverLog = process.argv[3] || fileURLToPath(new URL('../../../tools/pique-test/server.log', import.meta.url));
 const browser = await chromium.launch({
   headless: true,
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+  args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist']), '--autoplay-policy=no-user-gesture-required'],
 });
 const page = await browser.newPage({ viewport: { width: 1024, height: 640 } });
 await page.context().addInitScript(() => {

@@ -24,6 +24,7 @@ struct texture {
 	int width, height;
 	int texture_id;
 	unsigned char* pixels;
+	int sw, sh;   // (texture_create_padded: the image's own size in the top left corner)
 };
 
 extern struct texture texture_splash;
@@ -53,6 +54,9 @@ extern struct texture texture_medical;
 extern struct texture texture_intel;
 extern struct texture texture_command;
 extern struct texture texture_tracer;
+// Beta 0.52's HUD digits and map mark, for its look (resources/png/052)
+extern struct texture texture_knumb_052;
+extern struct texture texture_icon_052;
 
 extern struct texture texture_ui_wait;
 extern struct texture texture_ui_join;
@@ -77,6 +81,7 @@ void texture_filter(struct texture* t, int filter);
 void texture_init(void);
 int texture_create(struct texture* t, char* filename);
 int texture_create_buffer(struct texture* t, int width, int height, unsigned char* buff, int new);
+int texture_create_padded(struct texture* t, char* filename);
 void texture_delete(struct texture* t);
 void texture_draw(struct texture* t, float x, float y, float w, float h);
 void texture_draw_sector(struct texture* t, float x, float y, float w, float h, float u, float v, float us, float vs);

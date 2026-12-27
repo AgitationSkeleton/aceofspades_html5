@@ -38,6 +38,7 @@ add_executable(host
 	${SX}/Extern/tomlc99/tomlc99/toml.c
 	web/host.c
 	web/extras.c
+	web/botpath.c
 	web/teams.c)
 # stock ENet with the browser socket layer (as the game has); library_hostnet.js below
 add_library(enet_host STATIC
@@ -67,7 +68,7 @@ target_link_options(host PRIVATE
 	-sEXIT_RUNTIME=0
 	-sINVOKE_RUN=0
 	-sEXPORTED_RUNTIME_METHODS=['FS','callMain','ccall']
-	-sEXPORTED_FUNCTIONS=['_main','_host_tick','_host_running','_host_players','_host_stop','_host_extras','_host_bots','_host_teams','_host_area','_host_env','_host_rules']
+	-sEXPORTED_FUNCTIONS=['_main','_host_tick','_host_running','_host_players','_host_stop','_host_extras','_host_bots','_host_teams','_host_area','_host_env','_host_rules','_host_v052','_host_peek','_host_test','_host_map_wanted','_host_map_ready']
 	--js-library ${CMAKE_CURRENT_SOURCE_DIR}/web/library_hostnet.js)
 set_target_properties(host PROPERTIES
 	RUNTIME_OUTPUT_DIRECTORY ${REPO}/build-wasm/host

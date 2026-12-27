@@ -186,7 +186,15 @@ void window_mouseloc(double* x, double* y) {
 }
 
 void window_swapping(int value) {
+#ifdef __EMSCRIPTEN__
+	// The page picks the frame rate (web_frame_interval: every display frame, or every second one for
+	// Half frame rate). GLFW's swap interval here put a resize (a phone turned, the window changed)
+	// back to full rate, and interval 0 would run the loop on setTimeout(0), flat out.
+	(void)value;
+	emscripten_set_main_loop_timing(EM_TIMING_RAF, web_frame_n);
+#else
 	glfwSwapInterval(value);
+#endif
 }
 
 void window_title(char* suffix) {
@@ -540,14 +548,24 @@ void window_update() {
 				break;
 			case SDL_MOUSEWHEEL: mouse_scroll(hud_window, event.wheel.x, event.wheel.y); break;
 			case SDL_MOUSEMOTION: {
-				if(SDL_GetRelativeMouseMode()) {
-					static int x, y;
+				// (one position across both modes: the locked total goes on from where the free cursor
+				// was, so the lock coming back, after the chat line, does not jump the view)
+				static int x, y, was_rel = -1, free_x, free_y;
+				int rel = SDL_GetRelativeMouseMode();
+				if(rel) {
+					if(was_rel == 0) {
+						x = free_x;
+						y = free_y;
+					}
 					x += event.motion.xrel;
 					y += event.motion.yrel;
 					mouse(hud_window, x, y);
 				} else {
+					free_x = event.motion.x;
+					free_y = event.motion.y;
 					mouse(hud_window, event.motion.x, event.motion.y);
 				}
+				was_rel = rel;
 				break;
 			}
 			case SDL_TEXTINPUT: text_input(hud_window, event.text.text[0]); break;

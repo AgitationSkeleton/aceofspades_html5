@@ -11,7 +11,7 @@ const SHOTS = [
   { file: 'western.png', type: 'western', theme: 'normal', mode: 'tdm' },
   { file: 'tropical.png', type: 'archipelago', theme: 'tropical', mode: 'ctf' },
 ];
-const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ headless: true, args: [...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])] });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
 await ctx.addInitScript(() => { Element.prototype.requestPointerLock = function () { return Promise.resolve(); }; });
 const page = await ctx.newPage();

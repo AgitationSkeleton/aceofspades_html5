@@ -165,8 +165,14 @@ long physics_can_see(server_t* server, float x0, float y0, float z0, float x1, f
     ftol(f.y * g.x - f.x * g.y, &p.z);
     ftol(g.z, &i.z);
 
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the whole line is looked at (Voxlap's 32 steps let bots see, and
+    // hit, through anything more than 32 blocks along: Babel's platform from below, far walls)
+    if (cnt > 1100)
+        cnt = 1100;
+#else
     if (cnt > 32)
         cnt = 32;
+#endif
     while (cnt) {
         if (((p.x | p.y) >= 0) && (a.z != c.z)) {
             a.z += d.z;
@@ -346,6 +352,26 @@ int physics_try_uncrouch(server_t* server, player_t* player)
 }
 
 // player movement with autoclimb
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the host's "climb while sprinting" rule (the game: player.c)
+#define SPRINT_CLIMB extras_sprint_climb()
+#else
+#define SPRINT_CLIMB 0
+#endif
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the host's "crouch keeps you on ledges" rule (the game: player.c)
+static int ledge_stop(server_t* server, player_t* player, float x, float y)
+{
+    if (!extras_ledge() || !player->crouching || player->airborne)
+        return 0;
+    vector3f_t q = player->movement.position;
+    float      zf = q.z + 1.85f;
+    int now = clipbox(server, q.x - 0.45f, q.y - 0.45f, zf) || clipbox(server, q.x + 0.45f, q.y - 0.45f, zf) ||
+              clipbox(server, q.x - 0.45f, q.y + 0.45f, zf) || clipbox(server, q.x + 0.45f, q.y + 0.45f, zf);
+    int then = clipbox(server, x - 0.45f, y - 0.45f, zf) || clipbox(server, x + 0.45f, y - 0.45f, zf) ||
+               clipbox(server, x - 0.45f, y + 0.45f, zf) || clipbox(server, x + 0.45f, y + 0.45f, zf);
+    return now && !then;
+}
+#endif
+
 void physics_box_clip_move(server_t* server, player_t* player, physics_t* physics)
 {
     float offset, m, f, nx, ny, nz, z;
@@ -373,9 +399,15 @@ void physics_box_clip_move(server_t* server, player_t* player, physics_t* physic
     while (z >= -1.36f && !clipbox(server, nx + f, player->movement.position.y - 0.45f, nz + z) &&
            !clipbox(server, nx + f, player->movement.position.y + 0.45f, nz + z))
         z -= 0.9f;
-    if (z < -1.36f)
-        player->movement.position.x = nx;
-    else if (!player->crouching && player->movement.forward_orientation.z < 0.5f && !player->sprinting) {
+    if (z < -1.36f) {
+#ifdef __EMSCRIPTEN__
+        if (ledge_stop(server, player, nx, player->movement.position.y))
+            player->movement.velocity.x = 0;
+        else
+#endif
+            player->movement.position.x = nx;
+    }
+    else if (!player->crouching && player->movement.forward_orientation.z < 0.5f && (!player->sprinting || SPRINT_CLIMB)) {
         z = 0.35f;
         while (z >= -2.36f && !clipbox(server, nx + f, player->movement.position.y - 0.45f, nz + z) &&
                !clipbox(server, nx + f, player->movement.position.y + 0.45f, nz + z))
@@ -396,9 +428,15 @@ void physics_box_clip_move(server_t* server, player_t* player, physics_t* physic
     while (z >= -1.36f && !clipbox(server, player->movement.position.x - 0.45f, ny + f, nz + z) &&
            !clipbox(server, player->movement.position.x + 0.45f, ny + f, nz + z))
         z -= 0.9f;
-    if (z < -1.36f)
-        player->movement.position.y = ny;
-    else if (!player->crouching && player->movement.forward_orientation.z < 0.5f && !player->sprinting && !climb) {
+    if (z < -1.36f) {
+#ifdef __EMSCRIPTEN__
+        if (ledge_stop(server, player, player->movement.position.x, ny))
+            player->movement.velocity.y = 0;
+        else
+#endif
+            player->movement.position.y = ny;
+    }
+    else if (!player->crouching && player->movement.forward_orientation.z < 0.5f && (!player->sprinting || SPRINT_CLIMB) && !climb) {
         z = 0.35f;
         while (z >= -2.36f && !clipbox(server, player->movement.position.x - 0.45f, ny + f, nz + z) &&
                !clipbox(server, player->movement.position.x + 0.45f, ny + f, nz + z))
@@ -499,6 +537,16 @@ long physics_move_player(server_t* server, player_t* player, physics_t* physics)
         player->movement.velocity.x *= 0.5f;
         player->movement.velocity.y *= 0.5f;
 
+#ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the 0.52 rules: Beta 0.52's fall damage, from 0.48, 256 v^3 - 27
+        // (at most 255; its client.exe at 0x424496-0x424545, docs/AOS-052.md)
+        if (extras_v052_rule(V052_FALL)) {
+            if (f2 > 0.48f) {
+                long d = (long) (256.0f * f2 * f2 * f2) - 27;
+                return d > 255 ? 255 : d < 1 ? 1 : d;
+            }
+            return (-1);
+        }
+#endif
         // return fall damage
         if (f2 > FALL_DAMAGE_VELOCITY) {
             f2 -= FALL_DAMAGE_VELOCITY;

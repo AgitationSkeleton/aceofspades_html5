@@ -43,6 +43,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -481,7 +482,7 @@ function originOk(origin, req) {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.data': 'application/octet-stream',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.mp3': 'audio/mpeg',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.mp3': 'audio/mpeg', '.ttf': 'font/ttf',
 };
 
 // With --only-pins the page joins just the first pin: config.js gets that added, so the main
@@ -500,6 +501,46 @@ function siteConfig() {
   return `\n// added by the relay\nObject.assign(window.AOS_CONFIG = window.AOS_CONFIG || {}, ${JSON.stringify(add)});\n`;
 }
 
+// Precompressed copies (scripts/compress.mjs writes <file>.br and <file>.gz beside the bigger files):
+// sent to browsers that take them, once checked to unpack to the file itself, so a copy left over
+// from another build (package.mjs copies over the old dist) is never sent. Until the check is done
+// (the first request for a new file) the file goes out as it is.
+const packed = new Map();   // file -> { key: size:mtime of the file, br/gz: size:mtime of a good copy }
+function precompressed(req, file, st) {
+  const accept = String(req.headers['accept-encoding'] || '');
+  const wants = (enc) => new RegExp(`(^|[\\s,])${enc}(?!;\\s*q=0(\\.0*)?\\s*(,|$))`).test(accept);
+  const key = `${st.size}:${st.mtimeMs}`;
+  let p = packed.get(file);
+  if (!p || p.key !== key) {
+    p = { key };
+    packed.set(file, p);
+    if (packed.size > 2000) packed.delete(packed.keys().next().value);
+    checkPacked(file, p);
+    return null;
+  }
+  for (const [enc, ext] of [['br', '.br'], ['gzip', '.gz']]) {
+    if (!p[ext] || !wants(enc)) continue;
+    let cst;
+    try { cst = fs.statSync(file + ext); } catch (e) { continue; }
+    if (`${cst.size}:${cst.mtimeMs}` === p[ext]) return { enc, file: file + ext, size: cst.size };
+  }
+  return null;
+}
+function checkPacked(file, p) {
+  for (const [ext, unpack] of [['.br', zlib.brotliDecompress], ['.gz', zlib.gunzip]]) {
+    let cst;
+    try { cst = fs.statSync(file + ext); } catch (e) { continue; }
+    fs.promises.readFile(file + ext)
+      .then((data) => new Promise((resolve, reject) => unpack(data, (err, out) => (err ? reject(err) : resolve(out)))))
+      .then(async (out) => {
+        const raw = await fs.promises.readFile(file);
+        if (packed.get(file) === p && raw.equals(out)) p[ext] = `${cst.size}:${cst.mtimeMs}`;
+        else debug('stale compressed copy', file + ext);
+      })
+      .catch((e) => debug('compressed copy unusable', file + ext, e.message));
+  }
+}
+
 function serveStatic(req, res, urlPath, headers) {
   if (!opt.static) return false;
   let rel;
@@ -514,14 +555,19 @@ function serveStatic(req, res, urlPath, headers) {
   if (!st.isFile()) return false;   // no devices, pipes or sockets
   const ext = path.extname(file).toLowerCase();
   const big = ext === '.wasm' || ext === '.data';
+  const pre = precompressed(req, file, st);
   res.writeHead(200, {
-    ...headers, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size,
+    ...headers, 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': pre ? pre.size : st.size,
     'Cache-Control': big ? 'public, max-age=3600' : 'no-cache',
+    ...(pre ? { 'Content-Encoding': pre.enc } : {}),
+    // (a cache in between keeps the compressed and the plain answer apart)
+    Vary: headers.Vary ? `${headers.Vary}, Accept-Encoding` : 'Accept-Encoding',
   });
   if (req.method === 'HEAD') { res.end(); return true; }
   // pipe() does not pass on read errors, and an 'error' with no listener ends the process: a
   // file removed or locked after the stat (package.mjs replacing dist\, a virus scanner) did that
-  fs.createReadStream(file).on('error', (e) => { debug('read failed', file, e.message); res.destroy(); }).pipe(res);
+  const from = pre ? pre.file : file;
+  fs.createReadStream(from).on('error', (e) => { debug('read failed', from, e.message); res.destroy(); }).pipe(res);
   return true;
 }
 

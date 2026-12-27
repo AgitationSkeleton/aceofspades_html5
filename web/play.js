@@ -92,9 +92,46 @@ status('Loading...', 'Downloading the game');
 
 // ---- canvas size: the page area in device pixels (at most 2x) ----
 function pixelSize() {
-  const s = AOS.renderScale(profile, players);
+  const s = AOS.renderScale(profile, players) * autoRes.factor();
   return [Math.max(64, Math.round(window.innerWidth * s)), Math.max(64, Math.round(window.innerHeight * s))];
 }
+
+// ---- Resolution on Auto follows the frame rate: a game that keeps running under 40 frames a
+// second draws at a lower resolution, a fifth less a step, down to half. A step that does not
+// help (the processor is what is slow, not the graphics) is taken back and no more are tried; at
+// 57 or more for a while it steps back up. Remembered for the next game on this device. ----
+const autoRes = (() => {
+  const KEY = 'aos.autoRes', STEP = 0.8, MIN = 0.5, LOW = 40, HIGH = 57, SPAN = 4;
+  let f = 1;
+  try { f = Math.min(1, Math.max(MIN, Number(localStorage.getItem(KEY)) || 1)); } catch (e) { /* none kept */ }
+  let n = 0, sum = 0, skip = 0, before = 0, last = 0, highs = 0, noDown = false, noUp = false;
+  // (not under automation, where headless software drawing is always slow and tests expect the
+  // size they set, unless a test asks for it: AOS_AUTORES_TEST)
+  const on = () => (!profile.resolution || profile.resolution === 'auto') && (!navigator.webdriver || !!window.AOS_AUTORES_TEST);
+  function set(v) {
+    f = v;
+    try { localStorage.setItem(KEY, String(v)); } catch (e) { /* private mode */ }
+    n = sum = 0;
+    skip = 30;   // (a resize remakes the font textures: a slow frame or two)
+    if (running) Module._web_resize(...pixelSize());
+  }
+  // dt: seconds since the last animation frame; active: in the game, nothing over it
+  function sample(dt, active) {
+    if (!on() || !active || dt > 0.25) { n = sum = 0; return; }
+    if (skip > 0) { skip--; return; }
+    n++; sum += dt;
+    if (sum < SPAN) return;
+    const fps = n / sum;
+    n = sum = 0;
+    const was = last;
+    last = 0;
+    if (was < 0 && fps < before * 1.1) { noDown = true; set(Math.min(1, f / STEP)); return; }
+    if (was > 0 && fps < LOW) { noUp = true; set(Math.max(MIN, f * STEP)); return; }
+    if (fps < LOW && !noDown && f * STEP >= MIN - 1e-6) { before = fps; last = -1; set(f * STEP); return; }
+    if (fps >= HIGH && f < 1 && !noUp) { if (++highs >= 3) { highs = 0; last = 1; set(Math.min(1, f / STEP)); } } else highs = 0;
+  }
+  return { factor: () => (on() ? f : 1), sample };
+})();
 let resizeTimer = 0;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -114,8 +151,16 @@ function applySettings(p) {
   Module._web_pad_speed(profile.padLook * Math.PI / 180);
   Module._web_frame_interval(profile.halfRate ? 2 : 1);
   Module._web_resize(...pixelSize());
+  Module._web_set_chat_flip?.(profile.chatOrder === 'bottom' ? 1 : 0);
   if (touch && !saver) touch.show(touch.mode() === 'on' || (touch.mode() === 'auto' && touch.active()));
 }
+
+// ---- the connection while the tab is in the background: no frames come, so a worker's timer (not
+// held back like the page's own) runs the network ten times a second (web_net_service) ----
+try {
+  const tick = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 100);'], { type: 'text/javascript' })));
+  tick.onmessage = () => { if (document.hidden && running && !ended && Module._web_net_service) Module._web_net_service(); };
+} catch (e) { /* no workers: as before */ }
 
 // ---- chat readable on any screen: never drawn smaller than 12 CSS px with touch controls (a phone
 // draws the game at a low resolution) or 9 CSS px otherwise, and with touch controls drawn under
@@ -145,9 +190,31 @@ const pushWeapons = () => { if (running) Module._web_set_weapons(weaponsOff); };
 // the player's own colour, for free-for-all games on a LAN host (the game sends it when needed)
 const pushColor = () => { if (running && /^#[0-9a-f]{6}$/i.test(profile.color || '')) Module._web_set_my_color(parseInt(profile.color.slice(1), 16)); };
 if (!lanCode) fetch(AOS.serversUrl()).then((r) => r.json()).then((j) => {
-  const s = (j.servers || []).find((x) => [x.addr, ...(x.also || [])].some((t) => t.toLowerCase() === addr.text.toLowerCase()));
+  // (both sides as parseAddress writes them: "host" for the default port 32887, else "host:port";
+  // the list's "play.example.org:32887" never matched the page's "play.example.org", so a server's
+  // weapon bans were not applied)
+  const same = (t) => { const a = AOS.parseAddress(String(t || '')); return !!a && a.text === addr.text; };
+  const s = (j.servers || []).find((x) => [x.addr, ...(x.also || [])].some(same));
   if (s && typeof s.weaponsOff === 'number') { weaponsOff = s.weaponsOff & 7; weaponsFromRelay = true; pushWeapons(); }
 }).catch(() => { /* no list */ });
+
+// ---- the player's own game files (custom.js): written over the game's before main() ----
+let customFiles = [];
+function writeCustomFiles() {
+  const fs = Module.FS || FS;
+  for (const f of customFiles) {
+    try {
+      const [d, name] = f.path.split('/'), dir = '/' + d;
+      if (!fs.analyzePath(dir).exists) fs.mkdir(dir);
+      fs.writeFile('/' + f.path, f.data);
+      // (Beta 0.52's look and sound and its chat sound use their own copies, resources/<dir>/052:
+      // the player's own file replaces that copy too, so it wins in either look)
+      if (fs.analyzePath(`${dir}/052/${name}`).exists) fs.writeFile(`${dir}/052/${name}`, f.data);
+    } catch (e) { console.warn('custom file failed', f.path, e); }
+  }
+  if (customFiles.length) console.log(`custom files: ${customFiles.map((f) => f.path).join(', ')}`);
+  customFiles = [];
+}
 
 // ---- the game module ----
 var Module = {
@@ -156,12 +223,22 @@ var Module = {
   relayUrl: AOS.relayUrl(),
   lanLink,
   locateFile: (f) => 'game/' + f,
+  // The GL emulation builds a shader key from every texture unit it emulates (up to 28) on each
+  // draw call; the game uses one (src/CMakeLists.txt lets this through)
+  GL_MAX_TEXTURE_IMAGE_UNITS: 2,
   print: (t) => console.log(t),
   printErr: (t) => console.warn(t),
   setStatus: (t) => { if (!running && t) status('Loading...', t.replace(/\(.*\)/, '').trim() || 'Downloading the game'); },
-  preRun: [() => writeConfig()],
+  // (before main(): the player's own game files and sights over the game's, custom.js)
+  preRun: [() => writeConfig(), () => {
+    if (typeof CUSTOM === 'undefined') return;
+    Module.addRunDependency('custom-files');
+    CUSTOM.files(profile).then((files) => { customFiles = files; }, () => {}).finally(() => Module.removeRunDependency('custom-files'));
+  }],
   onRuntimeInitialized() {
     running = true;
+    writeCustomFiles();
+    Module._web_set_chat_flip?.(profile.chatOrder === 'bottom' ? 1 : 0);
     statusPtr = Module._malloc(32 * 4);
     startTouch();
     pushWeapons();
@@ -261,8 +338,8 @@ function showMain() {
 // what the pause menu offers depends on the game's state, which can change while it shows
 function menuButtons() {
   const st = running ? Module._web_state() : 0;
-  $('m-team').disabled = !(st & 2) || gameMode === 'zombie';   // (Zombie Infection: the host picks teams)
-  $('m-gun').disabled = !(st & 2) || !!(st & 16);
+  $('m-team').disabled = !(st & 2) || gameMode === 'zombie' || gameMode === 'dm' || !!Module._web_one_team?.();   // (Zombie Infection: the host picks teams; free-for-all has none)
+  $('m-gun').disabled = !(st & 2) || !!(st & 16) || !!(st & 512);   // (512: one gun allowed)
   $('m-save').disabled = $('m-export').disabled = !(st & 256);
 }
 setInterval(() => { if (menuOpen && !$('menu-main').hidden) menuButtons(); }, 500);
@@ -452,6 +529,7 @@ function frame() {
   const now = performance.now(), dt = Math.min(0.1, (now - lastFrameAt) / 1000);
   lastFrameAt = now;
   trackSpeed(dt);
+  autoRes.sample(dt, running && connected && !menuOpen && !ended && !chatOpen && !document.hidden);
   if (!embedded && padMode !== 'none') {
     const pads = [...(navigator.getGamepads?.() || [])].map(AOS.snapshot);
     padSnap = padMode === 'any' ? AOS.mergedSnapshot(pads) : pads[Number(padMode)] || null;
@@ -614,6 +692,16 @@ function toast(text, ms = 8000) {
 }
 requestAnimationFrame(frame);
 
+function clickPrompt() {
+  const b = document.createElement('div');
+  b.className = 'click-prompt';
+  b.textContent = 'Click to play';
+  document.body.append(b);
+  const gone = () => { b.remove(); document.removeEventListener('pointerlockchange', onLock); };
+  const onLock = () => { if (document.pointerLockElement) gone(); };
+  document.addEventListener('pointerlockchange', onLock);
+  canvas.addEventListener('mousedown', () => { if (useKeyboard && !ended) canvas.requestPointerLock?.(); gone(); }, { once: true });
+}
 // once the map is in, a keyboard player is asked to click in (that click captures the mouse)
 let readyShown = false;
 setInterval(() => {
@@ -621,7 +709,11 @@ setInterval(() => {
   const st = Module._web_state();
   if ((st & 1) && !(st & 4)) {
     readyShown = true;
-    if (!document.pointerLockElement && !menuOpen) openMenu('Ready');
+    if (document.pointerLockElement || menuOpen) return;
+    // an online room's game starts at once: no pausing menu (it held up the team picked in the
+    // room), just a prompt; any click in the game captures the mouse
+    if (P.get('room') === '1') clickPrompt();
+    else openMenu('Ready');
   }
 }, 300);
 

@@ -133,6 +133,8 @@ body.game { overflow: hidden; background: #000; }
 .menu { background: rgba(0, 0, 0, 0.35); }
 /* connecting / loading / disconnected: the game's title screen */
 #status { background: #000; flex-direction: column; }
+/* an online room's game: a prompt, not the pausing Ready menu (play.js clickPrompt) */
+.click-prompt { position: fixed; left: 50%; top: 62%; transform: translateX(-50%); padding: 8px 18px; background: rgba(0, 0, 0, 0.7); border: 2px solid var(--yellow); color: var(--yellow); font-size: 20px; pointer-events: none; text-shadow: var(--shadow); z-index: 5; }
 #status .box.status { background: none; border: 0; text-align: center; }
 #status .logo { width: min(420px, 70vw); height: auto; filter: drop-shadow(3px 3px 0 #000); }
 #status h2 { justify-content: center; font-size: 34px; margin-top: 10px; }
@@ -251,7 +253,7 @@ body.shell { overscroll-behavior: none; -webkit-tap-highlight-color: transparent
 /* one boxed column: tick, the tool's picture (from its voxel model), its name */
 .weapon-list { display: flex; flex-direction: column; border: 2px solid var(--line); background: rgba(0, 0, 0, 0.45); padding: 4px 8px; max-width: 260px; }
 .weapon-list label { display: flex; gap: 10px; align-items: center; cursor: pointer; padding: 2px 0; }
-.wicon { width: 48px; height: 16px; image-rendering: pixelated; flex: none; }
+.wicon { width: 48px; height: 20px; image-rendering: pixelated; flex: none; }
 @media (max-height: 500px) and (orientation: landscape) { .host-options { max-height: calc(100dvh - 175px); } }
 
 /* ---- saved levels ---- */
@@ -307,12 +309,19 @@ canvas.head.empty { opacity: 0.45; }
 .chat-line.notice { color: var(--dim); }
 .chat-name { text-shadow: var(--shadow); }
 #room-say { width: 100%; }
+/* the room's chat: the log fills the panel (as tall as the players list) and the line to type sits
+   at its bottom */
+.room-chat { display: flex; flex-direction: column; }
+.room-chat .chat-log { flex: 1 1 0; height: auto; max-height: none; min-height: min(180px, 30dvh); }
+.room-chat #room-say { margin-top: auto; flex: none; }
 #room-settings { font-size: 16px; line-height: 1.4; }
 #room-settings div:first-child { color: var(--yellow); }
 .room-row { display: flex; flex-direction: column; gap: 2px; padding: 5px 10px; }
 .room-row::before, .room-row:focus::before { display: none; }
 .rr-top { display: flex; justify-content: space-between; gap: 10px; }
-.rr-name { color: var(--yellow); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-name { color: var(--yellow); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.rr-ver, .srv .ver { color: #9cf; white-space: nowrap; }
+.rr-ver.old, .srv .ver.old { color: #fb4; }
 .rr-icons { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 .rr-icons canvas.head { width: 16px; height: 16px; }
 .rr-gap { width: 8px; }
@@ -330,6 +339,8 @@ canvas.head.empty { opacity: 0.45; }
 .srv.score { grid-template-columns: 36px 1fr 60px 70px 60px 70px 60px; }
 .srv.score span:not(:nth-child(2)) { text-align: right; }
 @media (max-width: 700px) { .srv.score { grid-template-columns: 30px 1fr 50px 50px 50px; } .srv.score span:nth-child(4), .srv.score span:nth-child(7) { display: none; } }
+/* the Multiplayer menu: in the middle of the screen, not near the top */
+#s-multi { align-self: safe center; }
 /* the Multiplayer list in two columns where the screen is short */
 @media (max-height: 560px) {
   #s-multi .buttons.column { display: grid; grid-template-columns: 1fr 1fr; max-width: 640px; }
@@ -371,7 +382,8 @@ canvas.head.empty { opacity: 0.45; }
   /* settings: the tabs in a column on the left, so the page gets the panel's whole height; in the
      menu, Menu music and Back share the last line */
   .settings { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: start; }
-  .settings .tabs { grid-column: 1; grid-row: 1; flex-direction: column; margin: 0; }
+  /* (five tabs: two columns, so they stay 44 px tall and fit a phone's height) */
+  .settings .tabs { grid-column: 1; grid-row: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0; align-content: start; }
   .settings .page { grid-column: 2; grid-row: 1; }
   #s-settings { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: center; }
   #s-settings > h2, #s-settings > #settings-root { grid-column: 1 / -1; }
@@ -432,3 +444,7 @@ canvas.head.empty { opacity: 0.45; }
 }
 @keyframes aos-turn { 0%, 25% { transform: rotate(0deg); } 50%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0deg); } }
 @media (prefers-reduced-motion: reduce) { .overlay.rotate h2::before { animation: none; transform: rotate(-90deg); } }
+/* splitscreen: each player's controls and name on one row */
+.row.split-player { grid-template-columns: 210px 1fr 9em; }
+.split-player select, .split-player input[type="text"] { min-width: 0; }
+@media (max-width: 700px) { .row.split-player { grid-template-columns: 90px 1fr 7em; } }

@@ -13,8 +13,10 @@ const LIVE = /\/(servers|rooms|relay|room|health|version\.json)$|\/maps\//;   //
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
-    // (through the HTTP cache: what the page already downloaded is not fetched twice)
-    .then((c) => Promise.all(self.AOS_FILES.map((f) => c.add(f).catch(() => {}))))
+    // A first install goes through the HTTP cache (what the page already downloaded is not fetched
+    // twice); an update asks the server again for each file (a CDN in front, Cloudflare here, has
+    // browsers keep .js for hours: the new build was filled with the old one's files)
+    .then((c) => Promise.all(self.AOS_FILES.map((f) => c.add(self.registration.active ? new Request(f, { cache: 'no-cache' }) : f).catch(() => {}))))
     .then(() => { if (!self.registration.active) return self.skipWaiting(); }));
 });
 // the menu's "Update available": this build takes over, and the page reloads

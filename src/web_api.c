@@ -30,6 +30,7 @@
 #include "matrix.h"
 #include "web_api.h"
 #include "tesselator.h"
+#include "particle.h"
 
 int web_paused = 0;
 int web_map_ready = 0;   /* a level is loaded (set by network.c) */
@@ -101,21 +102,41 @@ void web_weapon_chat(const char* message) {
 
 // The page rewrote /config.ini: read it again.
 EMSCRIPTEN_KEEPALIVE void web_apply_config(void) {
+	int voxlap = settings.voxlap_models;
 	config_reload();
+	// (the model meshes are made for one style: switching mid-game drew them as the other, a mess of
+	// stretched colours; they are made again)
+	if(voxlap != settings.voxlap_models)
+		kv6_rebuild_complete();
 	sound_volume(settings.volume / 10.0F);
 }
 
 // draw every Nth display frame (1 = full rate, 2 = half: for slow or battery-powered devices)
+// A tab in the background gets no frames, and the network ran in the frame loop: a player who
+// tabbed out stopped answering and the server dropped them. The page calls this from a worker's
+// timer while hidden (play.js), so the connection keeps going with no drawing.
+int network_update();
+extern int network_connected;
+EMSCRIPTEN_KEEPALIVE void web_net_service(void) {
+	if(network_connected)
+		network_update();
+}
+
 // The smallest readable text in canvas pixels, from the page (play.js): chat is never drawn smaller.
 float web_text_min_px = 0;
+// the player's chat order (Settings): 0 newest on top, 1 newest at the bottom (hud.c)
+int web_chat_flip = 0;
+EMSCRIPTEN_KEEPALIVE void web_set_chat_flip(int on) { web_chat_flip = on != 0; }
 float web_chat_top = 0;
 EMSCRIPTEN_KEEPALIVE void web_text_min(float px, float top) {
 	web_text_min_px = px > 0 && px < 200 ? px : 0;
 	web_chat_top = top > 0 && top < 0.5F ? top : 0;
 }
 
+int web_frame_n = 1;   // (window_swapping keeps it)
 EMSCRIPTEN_KEEPALIVE void web_frame_interval(int n) {
-	emscripten_set_main_loop_timing(EM_TIMING_RAF, n < 1 ? 1 : (n > 4 ? 4 : n));
+	web_frame_n = n < 1 ? 1 : (n > 4 ? 4 : n);
+	emscripten_set_main_loop_timing(EM_TIMING_RAF, web_frame_n);
 }
 
 // the page resized the game's area (in device pixels)
@@ -192,6 +213,10 @@ EMSCRIPTEN_KEEPALIVE int web_state(void) {
 		s |= 128;
 	if(web_map_ready && network_connected)
 		s |= 256;
+	if(WEB_WEAPON_SHOWN(WEAPON_RIFLE) + WEB_WEAPON_SHOWN(WEAPON_SMG) + WEB_WEAPON_SHOWN(WEAPON_SHOTGUN) <= 1)
+		s |= 512;   // (one gun allowed: no gun to choose)
+	if(web_v052_rule(V052_NO_SPRINT))
+		s |= 1024;   // (0.52 with no sprint: the touch RUN button goes)
 	return s;
 }
 
@@ -368,13 +393,17 @@ EMSCRIPTEN_KEEPALIVE void web_touch_look(float dyaw, float dpitch) {
 	camera_overflow_adjust();
 }
 
-// the tool bar: 0 spade, 1 block, 2 gun, 3 grenade (as the 1-4 keys)
+// the tool bar: 0 spade, 1 block, 2 gun, 3 grenade (as the 1-4 keys), 4 pickaxe (0.52 games)
 EMSCRIPTEN_KEEPALIVE void web_select_tool(int tool) {
-	static const int keys[4] = {WINDOW_KEY_TOOL1, WINDOW_KEY_TOOL2, WINDOW_KEY_TOOL3, WINDOW_KEY_TOOL4};
-	if(!web_can_act() || tool < 0 || tool > 3)
+	static const int keys[5] = {WINDOW_KEY_TOOL1, WINDOW_KEY_TOOL2, WINDOW_KEY_TOOL3, WINDOW_KEY_TOOL4, WINDOW_KEY_TOOL5};
+	if(!web_can_act() || tool < 0 || tool > 4)
 		return;
-	press(keys[tool], WINDOW_PRESS);
-	press(keys[tool], WINDOW_RELEASE);
+	// (a tool, not a key: in a 0.52 game with the pickaxe the keys go 1 spade, 2 pickaxe, 3 block,
+	// 4 gun, 5 grenade, hud.c)
+	static const int beta_key[5] = {0, 2, 3, 4, 1};   // spade, block, gun, grenade, pickaxe
+	int k = WEB_TOOL_OK(TOOL_PICKAXE) ? beta_key[tool] : tool;
+	press(keys[k], WINDOW_PRESS);
+	press(keys[k], WINDOW_RELEASE);
 }
 
 // the palette: cell x, y of the 8x8 block colours
@@ -401,8 +430,15 @@ EMSCRIPTEN_KEEPALIVE void web_chat(const char* text, int team) {
 	struct PacketChatMessage msg;
 	msg.player_id = local_player_id;
 	msg.chat_type = team ? CHAT_TEAM : CHAT_ALL;
-	strncpy(msg.message, text, sizeof(msg.message) - 1);
-	msg.message[sizeof(msg.message) - 1] = 0;
+	// (control characters left out: a line starting with \x01 is our host's side channel, and on
+	// any other server it would show as garbage to everyone)
+	size_t n = 0;
+	for(const char* t = text; *t && n < sizeof(msg.message) - 1; t++)
+		if((unsigned char)*t >= 32)
+			msg.message[n++] = *t;
+	msg.message[n] = 0;
+	if(!n)
+		return;
 	network_send(PACKET_CHATMESSAGE_ID, &msg, sizeof(msg) - sizeof(msg.message) + strlen(msg.message) + 1);
 }
 
@@ -411,7 +447,8 @@ EMSCRIPTEN_KEEPALIVE void web_chat(const char* text, int team) {
 	0 held tool, 1 ammo, 2 reserve ammo, 3 blocks, 4 grenades, 5 block colour (0xBBGGRR),
 	6 screen (0 none, else team/gun), 7 alive, 8 team, 9 camera mode, 10 chat open, 11 aiming,
 	12 logged in, 13 big map open, 14 connected, 15 weapon, 16 x*100, 17 y*100, 18 z*100,
-	19 yaw*1000, 20 pitch*1000, 21 map loading, 22 health, 23 flying (Creative), 24 LAN host mode
+	19 yaw*1000, 20 pitch*1000, 21 map loading, 22 health, 23 flying (Creative), 24 LAN host mode,
+	25 teams, 26 team scores, 27 the pickaxe allowed
 */
 EMSCRIPTEN_KEEPALIVE void web_status(int* out) {
 	struct Player* p = players + local_player_id;
@@ -442,6 +479,7 @@ EMSCRIPTEN_KEEPALIVE void web_status(int* out) {
 	out[24] = web_mode;
 	out[25] = web_team_count;
 	out[26] = web_team_score[0] + web_team_score[1] + web_team_score[2] + web_team_score[3];
+	out[27] = web_tool_allowed(TOOL_PICKAXE);   // (Beta 0.52's pickaxe: a 0.52 game with it)
 }
 #endif
 
@@ -472,6 +510,26 @@ EMSCRIPTEN_KEEPALIVE void web_zombie_status(int* out) {
 
 // (tests) the camera a few blocks from player id, in front of them looking back (-1: first person
 // again), as the F4 debug view does
+// (tests) web_test_track: keep looking at that player every frame (-1: stop); cameracontroller_fps
+int web_track_id = -1, web_track_low = 0;
+EMSCRIPTEN_KEEPALIVE void web_test_track(int id, int low) { web_track_id = id; web_track_low = low; }
+
+// (tests) Turn the view to look at a player: low = 0 their head, 1 their chest. -> 1 if they exist
+EMSCRIPTEN_KEEPALIVE int web_test_aim(int id, int low) {
+	if(id < 0 || id >= PLAYERS_MAX || !players[id].connected)
+		return 0;
+	// (the model stands on physics.eye: its head is player_height above, as player_collision has it)
+	struct Player* t = players + id;
+	float dx = t->physics.eye.x - camera_x, dy = t->physics.eye.y + player_height(t) - (low ? 0.9F : 0.25F) - camera_y, dz = t->physics.eye.z - camera_z;
+	float len = sqrtf(dx * dx + dy * dy + dz * dz);
+	if(len < 0.01F)
+		return 0;
+	camera_rot_y = acosf(dy / len);
+	camera_rot_x = atan2f(dx, dz);
+	camera_overflow_adjust();
+	return 1;
+}
+
 EMSCRIPTEN_KEEPALIVE void web_test_bodyview(int id, float turn) {
 	if(id < 0 || id >= PLAYERS_MAX || !players[id].connected) {
 		camera_mode = CAMERAMODE_FPS;
@@ -511,6 +569,7 @@ void player_coordsystem_adjust2(struct Player* p);
 void player_boxclipmove(struct Player* p, float fsynctics);
 
 int web_mode = WEB_MODE_CTF;
+int web_ext_host = 0;   // (set by the host's "M": hits are then shown when the server counts them)
 int web_screensaver = 0;
 int web_color_override = -1;
 static int tools_off = 0;                  // 1 spade, 2 blocks, 4 grenades
@@ -521,6 +580,8 @@ static int flying_local = 0;
 static float last_jump = -1.0F, last_up = -1.0F;
 static int fast_fly = 0, up_was = 0;
 static int web_rules = 0;                  // the host's "\x01G" bits (extras.c rules)
+static int v052_mask = V052_LEGACY;        // the "G" line's second number: which 0.52 rules (V052_*)
+static int chat_sounds = 0;                // (tests) chat sounds played
 struct web_zombie_state web_zstate = {0, 0, 0, -1, -1, 0.0F};
 static unsigned int next_notice_rgb;       // "\x01K": the next notice's colour (0: none) and when
 static float next_notice_at = -10.0F;
@@ -536,8 +597,8 @@ static struct {
 	float x, y, z;      // on the ground (when not held)
 	int held;           // the player carrying it, or -1
 	float bx, by, bz;   // the team's base
-	int known;
-} web_intel[4];
+	int known, base_known;
+} web_intel[5];   // (4: 3 and 4 team Babel's neutral flag, no base)
 
 int web_team_rgb(int team) {
 	if(team == TEAM_1)
@@ -560,7 +621,11 @@ const char* web_team_name(int team) {
 }
 
 int web_multi_ctf(void) {
-	return web_team_count > 2 && web_mode == WEB_MODE_CTF;
+	return web_team_count > 2 && (web_mode == WEB_MODE_CTF || web_mode == WEB_MODE_BABEL);
+}
+// Creative with one team: everybody together, no team to pick (as in free-for-all)
+EMSCRIPTEN_KEEPALIVE int web_one_team(void) {
+	return web_mode == WEB_MODE_CREATIVE && web_team_count == 1;
 }
 
 // the team whose intel player id carries (3 and 4 team Capture the flag), or -1
@@ -570,11 +635,26 @@ int web_intel_held_by(int id) {
 	for(int t = 0; t < web_team_count; t++)
 		if(web_intel[t].known && web_intel[t].held == id)
 			return t;
+	if(web_intel[4].known && web_intel[4].held == id)
+		return 4;
 	return -1;
 }
 
 // no intel or tents to show: Team deathmatch, free-for-all, Creative (theirs wait in a corner),
 // and 3 and 4 team Capture the flag (drawn by web_draw_objectives)
+// Babel (one-flag CTF, as piqueserver's): one neutral flag. The team that takes it has its own copy
+// moved out of play (the map's corner): never drawn; nor a carried one; the two copies on the
+// tower top are one flag. team: 1 or 2. Elsewhere every intel shows.
+int web_intel_shown(int team) {
+	if(web_mode != WEB_MODE_BABEL)
+		return 1;
+	if(gamestate.gamemode.ctf.team_1_intel || gamestate.gamemode.ctf.team_2_intel)
+		return 0;
+	int hid1 = gamestate.gamemode.ctf.team_1_intel_location.dropped.x < 2.0F && gamestate.gamemode.ctf.team_1_intel_location.dropped.y < 2.0F;
+	int hid2 = gamestate.gamemode.ctf.team_2_intel_location.dropped.x < 2.0F && gamestate.gamemode.ctf.team_2_intel_location.dropped.y < 2.0F;
+	return team == 2 ? !hid2 : (!hid1 && hid2);
+}
+
 int web_no_objectives(void) {
 	return web_mode == WEB_MODE_TDM || web_mode == WEB_MODE_DM || web_mode == WEB_MODE_CREATIVE || web_mode == WEB_MODE_ZOMBIE
 		|| web_multi_ctf();
@@ -595,6 +675,48 @@ int web_lms_shown(int id) {
 		&& id >= 0 && id < PLAYERS_MAX && players[id].connected && players[id].alive;
 }
 
+// Ace of Spades Beta 0.52 rules (the host's "G" bit 4; docs/AOS-052.md)
+EMSCRIPTEN_KEEPALIVE int web_v052(void) {
+	return (web_rules & 16) != 0;
+}
+// (tests and the touch layer) the 0.52 rules in force: the V052_* bits, 0 in a 0.75 game
+EMSCRIPTEN_KEEPALIVE int web_v052_rules(void) {
+	return web_v052() ? v052_mask : 0;
+}
+int web_v052_rule(int bit) {
+	return web_v052() && (v052_mask & bit) != 0;
+}
+// the player's look and sound setting (config.ini look_052): 1 = 0.52, 2 = as the game
+int web_ledge(void) { return (web_rules & 64) != 0; }   // (the host's crouch-on-ledges rule)
+int web_sprint_climb(void) { return (web_rules & 128) != 0; }   // (the host's climb-while-sprinting rule)
+
+EMSCRIPTEN_KEEPALIVE int web_look052(void) {
+	return settings.look_052 == 1 || (settings.look_052 == 2 && web_v052());
+}
+// Beta 0.52's chat.wav (client.exe 0x427be8: as a chat line arrives), if the player wants it
+void web_chat_sound(void) {
+	if(!settings.chat_sound)
+		return;
+	sound_create(SOUND_LOCAL, &sound_chat_052, 0.0F, 0.0F, 0.0F);
+	chat_sounds++;
+}
+// (tests) a block of the game's own map, x, y (up), z: op 0 solid or not; 1 put a grey block there;
+// 2 break it as a hit does (what it held up falls, map_update_physics); 3 the ground's height there
+EMSCRIPTEN_KEEPALIVE int web_test_block(int x, int y, int z, int op) {
+	if(x < 0 || z < 0 || x >= map_size_x || z >= map_size_z || y < 0 || y >= map_size_y)
+		return -1;
+	switch(op) {
+		case 0: return !map_isair(x, y, z);
+		case 1: map_set(x, y, z, 0x808080); return 1;
+		case 2: map_set(x, y, z, 0xFFFFFFFF); map_update_physics(x, y, z); return 1;
+		case 3: return map_height_at(x, z);
+	}
+	return -1;
+}
+EMSCRIPTEN_KEEPALIVE int web_test_chat_sounds(void) {
+	return chat_sounds;
+}
+
 float web_voice_pitch(int id) {
 	return web_zombie(id) ? 0.72F : 1.0F;
 }
@@ -613,15 +735,17 @@ int web_notice_color(void) {
 void web_minimap_objectives(float mx, float my, float scalef) {
 	if(!web_multi_ctf())
 		return;
-	for(int t = 0; t < web_team_count; t++) {
-		if(!web_intel[t].known)
+	for(int t = 0; t < 5; t++) {
+		if(t >= web_team_count && t != 4)
 			continue;
-		int c = web_team_rgb(t);
-		glColor3ub(((c >> 16) & 255) * 0.94F, ((c >> 8) & 255) * 0.94F, (c & 255) * 0.94F);
-		texture_draw_empty_rotated(mx + web_intel[t].bx * scalef, my - web_intel[t].by * scalef, 12 * scalef, 12 * scalef, 0.0F);
-		glColor3f(1.0F, 1.0F, 1.0F);
-		texture_draw_rotated(&texture_medical, mx + web_intel[t].bx * scalef, my - web_intel[t].by * scalef, 12 * scalef, 12 * scalef, 0.0F);
-		if(web_intel[t].held < 0) {
+		int c = t == 4 ? 0x808080 : web_team_rgb(t);
+		if(web_intel[t].base_known) {
+			glColor3ub(((c >> 16) & 255) * 0.94F, ((c >> 8) & 255) * 0.94F, (c & 255) * 0.94F);
+			texture_draw_empty_rotated(mx + web_intel[t].bx * scalef, my - web_intel[t].by * scalef, 12 * scalef, 12 * scalef, 0.0F);
+			glColor3f(1.0F, 1.0F, 1.0F);
+			texture_draw_rotated(&texture_medical, mx + web_intel[t].bx * scalef, my - web_intel[t].by * scalef, 12 * scalef, 12 * scalef, 0.0F);
+		}
+		if(web_intel[t].known && web_intel[t].held < 0) {
 			glColor3ub((c >> 16) & 255, (c >> 8) & 255, c & 255);
 			texture_draw_rotated(&texture_intel, mx + web_intel[t].x * scalef, my - web_intel[t].y * scalef, 12 * scalef, 12 * scalef, 0.0F);
 		}
@@ -633,11 +757,11 @@ void web_minimap_objectives(float mx, float my, float scalef) {
 void web_draw_objectives(void) {
 	if(!web_multi_ctf())
 		return;
-	for(int t = 0; t < web_team_count; t++) {
-		if(!web_intel[t].known)
+	for(int t = 0; t < 5; t++) {
+		if(t >= web_team_count && t != 4)
 			continue;
 		float bx = web_intel[t].bx, by = 63.0F - web_intel[t].bz + 1.0F, bz = web_intel[t].by;
-		if(map_object_visible(bx, by, bz)) {
+		if(web_intel[t].base_known && map_object_visible(bx, by, bz)) {
 			matrix_push(matrix_model);
 			matrix_translate(matrix_model, bx, by, bz);
 			kv6_calclight(bx, by, bz);
@@ -645,20 +769,25 @@ void web_draw_objectives(void) {
 			kv6_render(&model_tent, t);
 			matrix_pop(matrix_model);
 		}
-		if(web_intel[t].held < 0) {
+		if(web_intel[t].known && web_intel[t].held < 0) {
 			float x = web_intel[t].x, y = 63.0F - web_intel[t].z + 1.0F, z = web_intel[t].y;
 			matrix_push(matrix_model);
 			matrix_translate(matrix_model, x, y, z);
 			kv6_calclight(x, y, z);
 			matrix_upload();
-			kv6_render(&model_intel, t);
+			if(t == 4)   // (the neutral flag: grey)
+				web_color_override = 0x808080;
+			kv6_render(&model_intel, t == 4 ? TEAM_1 : t);
+			web_color_override = -1;
 			matrix_pop(matrix_model);
 		}
 	}
 }
 
+// a "\x01..." line to our own host only: on any other server (vanilla piqueserver, SpadesX...) it
+// would be chat everyone sees, so nothing goes until this server has said it is ours ("M")
 static void ext_send(const char* text) {
-	if(!network_connected)
+	if(!network_connected || !web_ext_host)
 		return;
 	struct PacketChatMessage msg;
 	msg.player_id = local_player_id;
@@ -669,7 +798,7 @@ static void ext_send(const char* text) {
 }
 
 static void send_my_color(void) {
-	if(web_mode == WEB_MODE_DM && my_color >= 0) {
+	if((web_mode == WEB_MODE_DM || web_one_team()) && my_color >= 0) {
 		char t[16];
 		snprintf(t, sizeof t, "\x01" "C %06x", my_color & 0xFFFFFF);
 		ext_send(t);
@@ -693,6 +822,42 @@ int web_sprint_fire;
 int web_block_physics = 1;
 EMSCRIPTEN_KEEPALIVE int web_sprint_fire_on(void) { return web_sprint_fire; }
 EMSCRIPTEN_KEEPALIVE int web_block_physics_on(void) { return web_block_physics; }
+/* A new connection starts as a plain 0.75 game: everything our host's "\x01" lines set goes back to
+   its default, so a server that never sends them (vanilla piqueserver) gets vanilla behaviour. Called
+   by network_connect. (The page's per-server weapon bans, web_weapons_off, are not the host's: kept.) */
+void web_reset_host_state(void) {
+	web_ext_host = 0;
+	web_mode = WEB_MODE_CTF;
+	web_fraglimit = 0;
+	web_rules = 0;
+	v052_mask = V052_LEGACY;
+	web_sprint_fire = 0;
+	web_block_physics = 1;
+	web_env_snow = web_env_lava = 0;
+	web_zstate = (struct web_zombie_state) {0, 0, 0, -1, -1, 0.0F};
+	next_notice_rgb = 0;
+	tools_off = 0;
+	web_team_count = 2;
+	team_rgb[2] = 0xFF0000;
+	team_rgb[3] = 0xFFE600;
+	strcpy(team_names[2], "Red");
+	strcpy(team_names[3], "Yellow");
+	memset(web_team_score, 0, sizeof web_team_score);
+	memset(web_intel, 0, sizeof web_intel);
+	memset(pcolor, 0, sizeof pcolor);
+	memset(pflying, 0, sizeof pflying);
+	flying_local = 0;
+	fast_fly = 0;
+}
+// (tests) what our host's lines have set: bit 0 the server is our host (it sent "M"), 1-8 the "G" rule
+// bits, 9-11 tools off, 12 block physics, 13 flying, 14 any player colour (free-for-all)
+EMSCRIPTEN_KEEPALIVE int web_test_host_state(void) {
+	int any_color = 0;
+	for(int k = 0; k < PLAYERS_MAX; k++)
+		any_color |= pcolor[k] != 0;
+	return web_ext_host | ((web_rules & 255) << 1) | (tools_off << 9) | (web_block_physics << 12) | (flying_local << 13)
+		| (any_color << 14);
+}
 #define SNOW_FLAKES 900
 #define SNOW_R 28.0F   // (flakes fill a box this far round the camera, and wrap round it)
 static struct { float x, y, z, speed, phase; } flakes[SNOW_FLAKES];
@@ -777,10 +942,19 @@ void web_ext_message(const char* message, int len) {
 	memcpy(m, message, len);
 	m[len] = 0;
 	const char* s = m + 1; // (after the \x01)
-	int a = 0, b = 0;
+	int a = 0, b = 0, c = 0;
 	char word[16] = {0};
 	switch(s[0]) {
+		case 'H':   // a hit the server counted: attacker victim part (blood and the sound go with it)
+			if(sscanf(s + 1, "%d %d %d", &a, &b, &c) == 3 && b >= 0 && b < PLAYERS_MAX && players[b].connected) {
+				sound_pitch_next(web_voice_pitch(b));
+				sound_create_sticky((c == HITTYPE_HEAD || c == 4) && !web_look052() ? &sound_spade_whack : &sound_hitplayer, players + b, b);
+				particle_create(0x0000FF, players[b].physics.eye.x, players[b].physics.eye.y + player_section_height(c < 4 ? c : HITTYPE_TORSO),
+								players[b].physics.eye.z, 3.5F, 1.0F, 8, 0.1F, 0.4F);
+			}
+			break;
 		case 'M':
+			web_ext_host = 1;
 			if(sscanf(s + 1, "%15s %d", word, &a) >= 1) {
 				static const char* names[] = {"ctf", "babel", "tdm", "dm", "creative", "zombie"};
 				for(int k = 0; k < 6; k++)
@@ -790,21 +964,31 @@ void web_ext_message(const char* message, int len) {
 				web_env_snow = web_env_lava = 0;   // (a new map: its weather, if any, comes next)
 				web_sprint_fire = 0;
 				web_block_physics = 1;
-				web_rules = 0;
+				web_rules &= 16;   // (the 0.52 rules stay until the "G" line that follows says otherwise)
 				web_zstate = (struct web_zombie_state) {0, 0, 0, -1, -1, 0.0F};
-				for(int k = 0; k < 4; k++)
-					web_intel[k].known = 0;
+				for(int k = 0; k < 5; k++)
+					web_intel[k].known = web_intel[k].base_known = 0;
 				web_event("mode", word);
 				send_my_color();
 			}
 			break;
-		case 'G':
-			if(sscanf(s + 1, "%d", &a) == 1) {
+		case 'G': {   // "G rules v052": the rule bits, and which 0.52 rules (an older host: no second number)
+			int n = sscanf(s + 1, "%d %d", &a, &b);
+			if(n >= 1) {
 				web_sprint_fire = a & 1;
 				web_block_physics = !(a & 2);
 				web_rules = a;
+				v052_mask = n == 2 ? (b & 511) : V052_LEGACY;
+				// the 0.52 ammo arriving after a spawn: 0.52's two grenades and 40 rounds in reserve
+				if(web_v052_rule(V052_AMMO) && network_logged_in) {
+					if(local_player_grenades > 2)
+						local_player_grenades = 2;
+					if(players[local_player_id].weapon == WEAPON_RIFLE && local_player_ammo_reserved > 40)
+						local_player_ammo_reserved = 40;
+				}
 			}
 			break;
+		}
 		case 'Z': { // Zombie Infection: "phase survivors zombies lms seconds winner"
 			int z[6];
 			if(sscanf(s + 1, "%d %d %d %d %d %d", z, z + 1, z + 2, z + 3, z + 4, z + 5) == 6) {
@@ -858,9 +1042,14 @@ void web_ext_message(const char* message, int len) {
 			}
 			break;
 		}
-		case 'N': // how many teams (2 to 4)
+		case 'N': // how many teams (2 to 4; Creative may have 1)
 			if(sscanf(s + 1, "%d", &a) == 1)
-				web_team_count = a < 2 ? 2 : a > 4 ? 4 : a;
+			{
+				int was = web_team_count;
+				web_team_count = a < 1 ? 1 : a > 4 ? 4 : a;
+				if(web_team_count == 1 && was != 1)
+					send_my_color();   // (Creative's one team: our own colour, as in free-for-all)
+			}
 			break;
 		case 'T': { // team 2 or 3: colour and name
 			char name[16] = {0};
@@ -874,7 +1063,7 @@ void web_ext_message(const char* message, int len) {
 		case 'I': { // a team's intel: on the ground at x y z, or held by a player (-1: not held)
 			float x, y, z;
 			int held;
-			if(sscanf(s + 1, "%d %f %f %f %d", &a, &x, &y, &z, &held) == 5 && a >= 0 && a < 4) {
+			if(sscanf(s + 1, "%d %f %f %f %d", &a, &x, &y, &z, &held) == 5 && a >= 0 && a < 5) {
 				web_intel[a].x = x;
 				web_intel[a].y = y;
 				web_intel[a].z = z;
@@ -889,6 +1078,7 @@ void web_ext_message(const char* message, int len) {
 				web_intel[a].bx = x;
 				web_intel[a].by = y;
 				web_intel[a].bz = z;
+				web_intel[a].base_known = 1;
 			}
 			break;
 		}
@@ -896,19 +1086,22 @@ void web_ext_message(const char* message, int len) {
 }
 
 int web_tool_allowed(int tool) {
-	if(web_zombie(local_player_id))
-		return tool == TOOL_SPADE;   // (a zombie's arms)
+	if(web_zombie(local_player_id))   // (a zombie's arms; and the block, if the host lets zombies build)
+		return tool == TOOL_SPADE || (tool == TOOL_BLOCK && (web_rules & 32));
 	switch(tool) {
 		case TOOL_SPADE: return !(tools_off & 1);
+		// (the pickaxe: only in a 0.52 game with its rule, which only our host sends; the host's
+		// Spade tick covers both digging tools)
+		case TOOL_PICKAXE: return web_v052_rule(V052_PICKAXE) && !(tools_off & 1);
 		case TOOL_BLOCK: return !(tools_off & 2);
 		case TOOL_GRENADE: return !(tools_off & 4);
 		case TOOL_GUN: return (web_weapons_off & 7) != 7;
+		default: return 0;
 	}
-	return 1;
 }
 
 int web_player_color(int id) {
-	if(web_mode != WEB_MODE_DM || id < 0 || id >= PLAYERS_MAX)
+	if((web_mode != WEB_MODE_DM && !web_one_team()) || id < 0 || id >= PLAYERS_MAX)
 		return -1;
 	if(id == local_player_id && my_color >= 0)
 		return my_color;
@@ -1289,7 +1482,7 @@ void web_rules_frame(void) {
 		return;
 	// free-for-all has no teams to pick: join one straight away; the screensaver watches
 	if(screen_current == SCREEN_TEAM_SELECT && !network_logged_in
-	   && (web_mode == WEB_MODE_DM || web_mode == WEB_MODE_ZOMBIE || web_screensaver)) {   // (Zombie Infection: the host picks)
+	   && (web_mode == WEB_MODE_DM || web_mode == WEB_MODE_ZOMBIE || web_one_team() || web_screensaver)) {   // (Zombie Infection: the host picks)
 		int key = web_screensaver ? WINDOW_KEY_SELECT3 : WINDOW_KEY_SELECT1;
 		hud_active->input_keyboard(key, WINDOW_PRESS, 0, 0);
 		hud_active->input_keyboard(key, WINDOW_RELEASE, 0, 0);
@@ -1316,8 +1509,8 @@ void web_rules_frame(void) {
 		if(k != local_player_id && web_zombie(k))
 			players[k].held_item = TOOL_SPADE;
 	if(!web_tool_allowed(p->held_item)) {
-		static const int order[] = {TOOL_GUN, TOOL_SPADE, TOOL_BLOCK, TOOL_GRENADE};
-		for(int k = 0; k < 4; k++) {
+		static const int order[] = {TOOL_GUN, TOOL_SPADE, TOOL_PICKAXE, TOOL_BLOCK, TOOL_GRENADE};
+		for(int k = 0; k < 5; k++) {
 			if(web_tool_allowed(order[k])) {
 				p->held_item = order[k];
 				player_on_held_item_change(p);

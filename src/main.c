@@ -123,7 +123,7 @@ void drawScene() {
 		web_draw_objectives();   // (3 and 4 team games: every team's intel and base)
 	}
 	if(gamestate.gamemode_type == GAMEMODE_CTF && !web_no_objectives()) {
-		if(!gamestate.gamemode.ctf.team_1_intel) {
+		if(!gamestate.gamemode.ctf.team_1_intel && web_intel_shown(1)) {
 			float x = gamestate.gamemode.ctf.team_1_intel_location.dropped.x;
 			float y = 63.0F - gamestate.gamemode.ctf.team_1_intel_location.dropped.z + 1.0F;
 			float z = gamestate.gamemode.ctf.team_1_intel_location.dropped.y;
@@ -131,10 +131,13 @@ void drawScene() {
 			matrix_translate(matrix_model, x, y, z);
 			kv6_calclight(x, y, z);
 			matrix_upload();
+			if(WEB_BABEL)   // (the neutral flag: grey)
+				web_color_override = 0x808080;
 			kv6_render(&model_intel, TEAM_1);
+			web_color_override = -1;
 			matrix_pop(matrix_model);
 		}
-		if(!gamestate.gamemode.ctf.team_2_intel) {
+		if(!gamestate.gamemode.ctf.team_2_intel && web_intel_shown(2)) {
 			float x = gamestate.gamemode.ctf.team_2_intel_location.dropped.x;
 			float y = 63.0F - gamestate.gamemode.ctf.team_2_intel_location.dropped.z + 1.0F;
 			float z = gamestate.gamemode.ctf.team_2_intel_location.dropped.y;
@@ -142,7 +145,10 @@ void drawScene() {
 			matrix_translate(matrix_model, x, y, z);
 			kv6_calclight(x, y, z);
 			matrix_upload();
+			if(WEB_BABEL)   // (the neutral flag: grey)
+				web_color_override = 0x808080;
 			kv6_render(&model_intel, TEAM_2);
+			web_color_override = -1;
 			matrix_pop(matrix_model);
 		}
 		if(map_object_visible(gamestate.gamemode.ctf.team_1_base.x, 63.0F - gamestate.gamemode.ctf.team_1_base.z + 1.0F,
@@ -247,7 +253,7 @@ void display() {
 						blk.y = pos[2];
 						blk.z = 63 - pos[1];
 						network_send(PACKET_BLOCKACTION_ID, &blk, sizeof(blk));
-						// read_PacketBlockAction(&blk,sizeof(blk));
+						network_predict_build(pos[0], pos[1], pos[2]);   // (shown at once: network.c)
 					}
 				}
 				if(players[local_player_id].input.buttons.lmb && players[local_player_id].held_item == TOOL_GRENADE
@@ -778,6 +784,8 @@ int main(int argc, char** argv) {
 	settings.invert_y = 0;
 	settings.smooth_fog = 0;
 	settings.camera_fov = CAMERA_DEFAULT_FOV;
+	settings.chat_sound = 1;
+	settings.look_052 = 0;
 	strcpy(settings.name, "DEV_CLIENT");
 
 #ifdef USE_TOUCH

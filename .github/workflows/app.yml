@@ -96,6 +96,9 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    # (GitHub's macOS runners go without capacity for hours at times: the release goes out without
+    # the Mac app then, and the run is not marked failed for it)
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

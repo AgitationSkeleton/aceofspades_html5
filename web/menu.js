@@ -73,11 +73,19 @@ async function loadServers() {
     box.append(el('p', 'hint', 'Could not load the server list.'));
   }
 }
+// the Mode column: the mode, then the game version
+function modeCell(mode, v) {
+  const c = el('span', 'mode', mode ? mode + ' ' : '');
+  c.append(el('span', 'ver' + (v.startsWith('0.5') ? ' old' : ''), v));
+  return c;
+}
 function paintServers() {
   const box = $('server-list');
   const q = $('filter').value.trim().toLowerCase();
   box.innerHTML = '';
-  const list = servers.filter((s) => !q || `${s.name} ${s.map} ${s.mode} ${s.country}`.toLowerCase().includes(q));
+  // (the master list's game_version; an entry without one is a 0.75 server)
+  const ver = (s) => String(s.version || '0.75');
+  const list = servers.filter((s) => !q || `${s.name} ${s.map} ${s.mode} ${s.country} ${ver(s)}`.toLowerCase().includes(q));
   if (!list.length) { box.append(el('p', 'hint', servers.length ? 'No match.' : 'No servers listed.')); return; }
   const head = el('div', 'srv head');
   for (const t of ['Players', 'Name', 'Map', 'Mode', 'Ping']) head.append(el('span', '', t));
@@ -88,7 +96,7 @@ function paintServers() {
       el('span', 'players', s.players == null ? '?' : `${s.players}/${s.max}`),
       el('span', 'name', s.name),
       el('span', 'map', s.map || ''),
-      el('span', 'mode', s.mode || ''),
+      modeCell(s.mode || '', ver(s)),
       el('span', 'ping', s.ping == null ? '—' : String(s.ping)),
     );
     b.title = s.aos || s.addr;
@@ -109,9 +117,9 @@ $('direct-join').onclick = () => {
 };
 $('address').value = localStorage.getItem('aos.lastAddress') || '';
 $('address').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('direct-join').click(); });
-$('split-servers').onclick = () => { if (!splitPlayers().length) return; splitMode = true; go('s-servers'); };
-$('split-direct').onclick = () => { if (!splitPlayers().length) return; splitMode = true; go('s-direct'); };
-$('split-lan').onclick = () => { if (!splitPlayers().length) return; splitMode = true; go('s-lan'); };
+$('split-servers').onclick = () => { if (splitProblem()) return; splitMode = true; go('s-servers'); };
+$('split-direct').onclick = () => { if (splitProblem()) return; splitMode = true; go('s-direct'); };
+$('split-lan').onclick = () => { if (splitProblem()) return; splitMode = true; go('s-lan'); };
 
 // ---- a deployment for one server (config.js: only, from the relay's --only-pins) ----
 // "Connect to <name>" stands in for the server list and join by address, and the relay
@@ -121,44 +129,89 @@ if (only) {
   for (const b of document.querySelectorAll('[data-free]')) b.remove();
   for (const id of ['connect', 'split-connect']) { $(id).textContent = 'Join ' + only.name; $(id).hidden = false; }
   $('connect').onclick = () => { splitMode = false; join(AOS.parseAddress(only.addr).text); };
-  $('split-connect').onclick = () => { if (!splitPlayers().length) return; splitMode = true; join(AOS.parseAddress(only.addr).text); };
+  $('split-connect').onclick = () => { if (splitProblem()) return; splitMode = true; join(AOS.parseAddress(only.addr).text); };
 }
 
-// ---- splitscreen lobby ----
-// slots[i] = null | { device: 'kb' } | { device: 'pad', index }
-const slots = [null, null, null, null];
-const splitPlayers = () => slots.map((s, i) => s && { ...s, slot: i + 1 }).filter(Boolean);
+// ---- splitscreen (as in ShareDoom): how many play, each player's controls and name, then the game ----
+// aos.split = { count: 2..4, devices: ['kb' | 'touch' | 'pad0'..'pad3', ...] }
+const touchOnly = () => matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+const touchScreen = () => matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+function splitState() {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem('aos.split') || '{}'); } catch (e) { /* none */ }
+  const count = [2, 3, 4].includes(st.count) ? st.count : 2;
+  const first = touchOnly() ? 'touch' : 'kb';
+  const usual = [first, 'pad0', 'pad1', 'pad2'];
+  const devices = [0, 1, 2, 3].map((i) => (Array.isArray(st.devices) && /^(kb|touch|pad[0-3])$/.test(st.devices[i]) ? st.devices[i] : usual[i]));
+  return { count, devices };
+}
+const saveSplit = (st) => localStorage.setItem('aos.split', JSON.stringify(st));
+const padConnected = (k) => { try { return !!navigator.getGamepads?.()[k]; } catch (e) { return false; } };
+// the players as startPlay takes them: { slot, device: 'kb' | 'touch' | 'pad', index }
+const splitPlayers = () => {
+  const st = splitState();
+  return st.devices.slice(0, st.count).map((d, i) => (d.startsWith('pad') ? { slot: i + 1, device: 'pad', index: Number(d.slice(3)) } : { slot: i + 1, device: d, index: i + 1 }));
+};
+// why the players as set cannot start, or ''
+function splitProblem() {
+  const st = splitState(), used = st.devices.slice(0, st.count);
+  if (used.some((d, i) => d !== 'touch' && used.indexOf(d) !== i)) return 'Two players have the same controls: give each their own (a touch screen can be shared).';
+  return '';
+}
+const DEVICE_NAME = (d) => (d === 'kb' ? 'Keyboard and mouse' : d === 'touch' ? 'Touch screen' : `Gamepad ${Number(d.slice(3)) + 1}${padConnected(Number(d.slice(3))) ? '' : ' (not connected)'}`);
 function paintSlots() {
-  const box = $('slots');
+  const st = splitState();
+  $('split-count').value = String(st.count);
+  const box = $('split-players');
+  const focusId = document.activeElement?.id;
   box.innerHTML = '';
-  slots.forEach((s, i) => {
-    const d = el('div', 'slot' + (s ? ' on' : ''));
-    d.append(el('b', '', `Player ${i + 1}`));
-    if (s) {
-      d.append(el('span', 'dev', s.device === 'kb' ? 'Keyboard and mouse' : s.device === 'touch' ? 'Touch' : `Gamepad ${s.index + 1}`));
-      d.append(el('span', 'pname', AOS.loadProfile(i + 1).name));
-      const out = el('button', 'nav small', 'Remove');
-      out.onclick = () => { slots[i] = null; paintSlots(); };
-      d.append(out);
-    } else {
-      d.append(el('span', 'dev', 'Empty'));
-      d.dataset.slot = i;
-    }
-    box.append(d);
-  });
-  for (const id of ['split-servers', 'split-direct', 'split-connect', 'split-lan']) if ($(id)) $(id).disabled = !splitPlayers().length;
+  for (let i = 0; i < st.count; i++) {
+    const row = el('div', 'row split-player');
+    row.append(el('span', 'label', `Player ${i + 1}`));
+    const dev = el('select', 'nav');
+    dev.id = `split-dev${i}`;
+    dev.setAttribute('aria-label', `Player ${i + 1} controls`);
+    const opts = ['kb', 'pad0', 'pad1', 'pad2', 'pad3'];
+    if (i === 0 || touchScreen() || st.devices[i] === 'touch') opts.push('touch');
+    for (const d of opts) dev.add(new Option(DEVICE_NAME(d), d));
+    dev.value = st.devices[i];
+    dev.onchange = () => { const s2 = splitState(); s2.devices[i] = dev.value; saveSplit(s2); paintSlots(); };
+    const name = el('input', 'nav');
+    name.id = `split-name${i}`;
+    name.type = 'text';
+    name.maxLength = 15;
+    name.setAttribute('aria-label', `Player ${i + 1} name`);
+    name.value = AOS.loadProfile(i + 1).name;
+    name.onchange = () => { const p = AOS.loadProfile(i + 1); p.name = name.value.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 15) || p.name; AOS.saveProfile(i + 1, p); name.value = p.name; };
+    row.append(dev, name);
+    box.append(row);
+  }
+  if (focusId && $(focusId)) $(focusId).focus();
+  const problem = splitProblem();
+  $('split-problem').textContent = problem;
+  $('split-problem').hidden = !problem;
+  const used = st.devices.slice(0, st.count);
+  $('split2-row').hidden = st.count !== 2;
+  $('facing-row').hidden = !(st.count === 2 && used.includes('touch'));
+  for (const id of ['split-skirmish', 'split-servers', 'split-direct', 'split-connect', 'split-lan']) if ($(id)) $(id).disabled = !!problem;
 }
-function joinSlot(dev) {
-  if (slots.some((s) => s && s.device === dev.device && s.index === dev.index)) return;
-  const i = slots.indexOf(null);
-  if (i < 0) return;
-  slots[i] = dev;
+$('split-count').onchange = () => { const st = splitState(); st.count = Number($('split-count').value); saveSplit(st); paintSlots(); };
+// A on a gamepad nobody has: it becomes the controls of the first player on a gamepad that is not
+// connected, or on the keyboard past player 1 (so plugging in and pressing A just works)
+function claimPad(k) {
+  const st = splitState(), dev = `pad${k}`;
+  if (st.devices.slice(0, st.count).includes(dev)) return false;
+  let i = st.devices.slice(0, st.count).findIndex((d) => d.startsWith('pad') && !padConnected(Number(d.slice(3))));
+  if (i < 0) i = st.devices.slice(0, st.count).findIndex((d, n) => n > 0 && d === 'kb');
+  if (i < 0) return false;
+  st.devices[i] = dev;
+  saveSplit(st);
   paintSlots();
+  return true;
 }
-function leaveSlot(dev) {
-  const i = slots.findIndex((s) => s && s.device === dev.device && s.index === dev.index);
-  if (i >= 0) { slots[i] = null; paintSlots(); }
-}
+window.addEventListener('gamepadconnected', () => { if (screen === 's-split') paintSlots(); });
+window.addEventListener('gamepaddisconnected', () => { if (screen === 's-split') paintSlots(); });
+$('split-skirmish').onclick = () => { if (splitProblem()) return; splitMode = true; openHost('skirmish'); };
 $('split2').value = localStorage.getItem('aos.split2') || 'tb';
 $('split2').onchange = () => localStorage.setItem('aos.split2', $('split2').value);
 $('facing').value = localStorage.getItem('aos.facing') || 'opposite';
@@ -281,17 +334,33 @@ function hostModeRows() {
   $('host-time-row').hidden = m === 'creative';
   $('host-teams-row').hidden = m === 'dm';
   $('host-ff-row').hidden = m === 'dm' || m === 'creative' || m === 'zombie';   // (zombies infect, survivors stand together)
-  $('host-lmsbonus-row').hidden = $('host-lmsreveal-row').hidden = m !== 'zombie';
+  $('host-lmsbonus-row').hidden = $('host-lmsreveal-row').hidden = $('host-zbuild-row').hidden = m !== 'zombie';
   $('host-time-label').textContent = m === 'zombie' ? 'Round time (min)' : 'Time limit (min)';
   $('host-fall-row').hidden = m === 'creative';   // (nobody gets hurt in Creative)
-  $('host-sprintfire-row').hidden = m === 'creative';
-  // 3 and 4 teams: Capture the flag and Team deathmatch
-  $('host-teamcount-row').hidden = !(m === 'ctf' || m === 'tdm');
+  $('host-blockphys-row').hidden = m === 'babel';   // (Babel: always off, or its tower top would fall)
+  // 0.52: its rules, each ticked or not (docs/AOS-052.md): no sprint hides Fire while sprinting,
+  // rifle only the SMG and shotgun
+  const v052 = $('host-version').value === '0.52', rules = v052 ? hostV052() : 0;
+  $('host-v052-row').hidden = !v052;
+  $('host-sprintfire-row').hidden = m === 'creative' || !!(rules & 4);
+  for (const b of offBoxes()) if (Number(b.dataset.off) & 6) b.closest('label').hidden = !!(rules & 2);
+  // 3 and 4 teams: Capture the flag, Team deathmatch, Babel and Creative; Creative also one team
+  $('host-teamcount-row').hidden = !(m === 'ctf' || m === 'tdm' || m === 'babel' || m === 'creative');
+  $('host-teams-one').hidden = m !== 'creative';
+  if (m !== 'creative' && $('host-teams').value === '1') $('host-teams').value = '2';
   const n = $('host-teamcount-row').hidden ? 2 : Number($('host-teams').value);
+  // (Creative's one team: no team to name; everybody has their own colour, as in free-for-all)
+  $('host-teams-row').hidden = m === 'dm' || n < 2;
   $('host-t3').hidden = n < 3;
   $('host-t4').hidden = n < 4;
 }
 const offBoxes = () => [...$('s-host').querySelectorAll('[data-off]')];
+// the 0.52 rules ticked (V052_* in hostserver/web/extras.h); a new 0.52 game: all but Melee damage
+const V052_DEFAULT = 255;
+const v052Boxes = () => [...$('s-host').querySelectorAll('[data-v052]')];
+function hostV052() { return v052Boxes().reduce((m, b) => m | (b.checked ? Number(b.dataset.v052) : 0), 0); }
+function showV052(mask) { for (const b of v052Boxes()) b.checked = !!(mask & Number(b.dataset.v052)); }
+for (const b of v052Boxes()) b.addEventListener('change', () => hostModeRows());
 function hostOff() { return offBoxes().reduce((m, b) => m | (b.checked ? 0 : Number(b.dataset.off)), 0); }
 function showOff(off) {
   for (const b of offBoxes()) b.checked = !(off & Number(b.dataset.off));
@@ -307,11 +376,20 @@ function zombieTeamDefaults() {
   else if (!z && n.value === 'Zombies' && c.value === '#808080') { n.value = 'Green'; c.value = '#00ff00'; }
 }
 $('host-mode').onchange = () => { zombieTeamDefaults(); hostModeRows(); };
+// the usual team names and colours back (Zombie Infection's second team: the Zombies, gray)
+$('host-teams-reset').onclick = () => {
+  const usual = [['Blue', '#0000ff'], ['Green', '#00ff00'], ['Red', '#ff0000'], ['Yellow', '#ffe600']];
+  usual.forEach(([name, color], k) => {
+    for (const [id, v] of [[`host-t${k + 1}name`, name], [`host-t${k + 1}color`, color]]) { $(id).value = v; $(id).dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  zombieTeamDefaults();
+};
+$('host-version').onchange = hostModeRows;
 $('host-teams').onchange = hostModeRows;
 $('host-access').onchange = () => { $('host-pass').hidden = $('host-access').value !== 'password'; };
 for (const c of $('s-host').querySelectorAll('canvas[data-kv6]')) KV6ICON.draw(c, c.dataset.kv6);
 // the last game's options
-const HOST_KEYS = ['host-type', 'host-theme', 'host-size', 'host-teams', 'host-t3name', 'host-t3color', 'host-t4name', 'host-t4color', 'host-access', 'host-max', 'host-readyup', 'host-mode', 'host-map', 'host-caps', 'host-frags', 'host-time', 'host-t1name', 'host-t1color', 'host-t2name', 'host-t2color', 'host-bots', 'host-skill'];
+const HOST_KEYS = ['host-type', 'host-theme', 'host-size', 'host-teams', 'host-t3name', 'host-t3color', 'host-t4name', 'host-t4color', 'host-access', 'host-max', 'host-readyup', 'host-mode', 'host-version', 'host-map', 'host-caps', 'host-frags', 'host-time', 'host-t1name', 'host-t1color', 'host-t2name', 'host-t2color', 'host-bots', 'host-skill'];
 try {
   const saved = JSON.parse(localStorage.getItem('aos.host') || '{}');
   for (const id of HOST_KEYS) {
@@ -327,12 +405,17 @@ try {
   $('host-blockphys').checked = saved.blockPhysics !== false;
   $('host-lmsbonus').checked = saved.lmsBonus !== false;
   $('host-lmsreveal').checked = saved.lmsReveal !== false;
+  $('host-zbuild').checked = !!saved.zombieBuild;
+  $('host-rotate').checked = saved.rotate !== false;
+  $('host-ledge').checked = !!saved.ledge;
+  $('host-sprintclimb').checked = !!saved.sprintClimb;
+  showV052(Number.isInteger(saved.v052) ? saved.v052 : V052_DEFAULT);
 } catch (e) { /* none */ }
 hostModeRows();
 randomRows();
 function saveHost() {
   const o = { off: hostOff(), ff: $('host-ff').checked, fall: $('host-fall').checked, sprintFire: $('host-sprintfire').checked, blockPhysics: $('host-blockphys').checked,
-    lmsBonus: $('host-lmsbonus').checked, lmsReveal: $('host-lmsreveal').checked };
+    lmsBonus: $('host-lmsbonus').checked, lmsReveal: $('host-lmsreveal').checked, zombieBuild: $('host-zbuild').checked, rotate: $('host-rotate').checked, ledge: $('host-ledge').checked, sprintClimb: $('host-sprintclimb').checked, v052: hostV052() };
   for (const id of HOST_KEYS) o[id] = $(id).value;
   localStorage.setItem('aos.host', JSON.stringify(o));
 }
@@ -347,8 +430,12 @@ async function fillSavedMaps(select) {
   const want = select || pendingMap || $('host-map').value;
   pendingMap = null;
   group.innerHTML = '';
-  for (const l of list) group.append(new Option(l.name, 'saved:' + l.name));
-  group.hidden = !list.length;
+  // (maps subscribed to from the map repository under "Saved Maps", the player's own under "Saved levels")
+  const subs = $('host-subs');
+  subs.innerHTML = '';
+  for (const l of list) (l.source?.site === REPO_SITE ? subs : group).append(new Option(l.name, 'saved:' + l.name));
+  group.hidden = !group.children.length;
+  subs.hidden = !subs.children.length;
   $('host-map').value = [...$('host-map').options].some((o) => o.value === want) ? want : 'random';
   lastMap = $('host-map').value;
   randomRows();
@@ -356,7 +443,7 @@ async function fillSavedMaps(select) {
 // the random map's rows: type, theme (for themed types) and size with a hint
 function randomRows() {
   const random = $('host-map').value === 'random', type = $('host-type').value, t = MAPMETA.byId[type];
-  $('host-type-row').hidden = $('host-size-row').hidden = !random;
+  $('host-type-row').hidden = $('host-size-row').hidden = $('host-rotate-row').hidden = !random;
   $('host-theme-row').hidden = !random || (type !== 'any' && !t?.themed);
   $('host-size-hint').textContent = t ? t.hints[$('host-size').value] || '' : '';
 }
@@ -399,13 +486,17 @@ $('host-file').onchange = async () => {
 const cleanTeam = (v, d) => String(v || '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 10) || d;
 function formSettings() {
   const v = $('host-map').value;
-  // (Surprise me and a random theme are picked here from the seed, so a room shows the real type)
-  const seed = (Math.random() * 2 ** 32) >>> 0;
-  const map = v === 'random' ? { kind: 'random', seed, size: $('host-size').value, ...MAPMETA.resolve(seed, $('host-type').value, $('host-theme').value) }
+  // (a random map stays random until the game starts: the seed, Surprise me and a random theme are
+  // picked then, loadMap; seed 0: not picked yet)
+  const map = v === 'random' ? { kind: 'random', seed: 0, size: $('host-size').value, type: $('host-type').value, theme: $('host-theme').value }
     : v.startsWith('saved:') ? { kind: 'saved', name: v.slice(6) } : { kind: 'bundled', name: v };
+  const version = $('host-version').value === '0.52' ? '0.52' : '0.75';
+  const v052 = version === '0.52' ? hostV052() : 0;
   return {
     name: $('host-name').value.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 40) || 'LAN game',
     mode: $('host-mode').value,
+    version,
+    v052,   // (which 0.52 rules; 0 in a 0.75 game)
     teamCount: Number($('host-teams').value) || 2,
     teams: [
       { name: cleanTeam($('host-t1name').value, 'Blue'), color: hexRgb($('host-t1color').value) },
@@ -419,20 +510,27 @@ function formSettings() {
     timeLimit: Math.max(0, Math.min(120, Number($('host-time').value) | 0)),
     bots: Number($('host-bots').value) | 0,
     skill: Number($('host-skill').value) | 0,
-    off: hostOff(),
+    off: hostOff() | (v052 & 2 ? 6 : 0),   // (0.52's rifle only: no SMG or shotgun)
     friendlyFire: $('host-ff').checked,
     fallDamage: $('host-fall').checked,
     sprintFire: $('host-sprintfire').checked,
     blockPhysics: $('host-blockphys').checked,
     lmsBonus: $('host-lmsbonus').checked,
     lmsReveal: $('host-lmsreveal').checked,
+    zombieBuild: $('host-zbuild').checked,
+    rotate: $('host-rotate').checked,
+    ledge: $('host-ledge').checked,
+    sprintClimb: $('host-sprintclimb').checked,
     maxPlayers: Number($('host-max').value) || 16,
     readyUp: $('host-readyup').value === '1',
   };
 }
 // the map a game runs: generated from a seed, bundled with the page, or a saved level (host's only)
 async function loadMap(m) {
-  if (m.kind === 'random') return { name: 'Random', random: m.seed >>> 0, size: m.size || 'huge', ...MAPMETA.resolve(m.seed >>> 0, m.type, m.theme) };
+  if (m.kind === 'random') {
+    const seed = (m.seed >>> 0) || ((Math.random() * 2 ** 32) >>> 0) || 1;   // (picked now, as the game starts)
+    return { name: 'Random', random: seed, size: m.size || 'huge', ...MAPMETA.resolve(seed, m.type, m.theme) };
+  }
   if (m.kind === 'saved') {
     const l = await LEVELS.get(m.name);
     if (!l) throw new Error('that saved level is gone');
@@ -448,11 +546,12 @@ async function runHost(kind, st) {
     kind,
     private: kind === 'skirmish',
     name: kind === 'skirmish' ? 'Skirmish' : st.name,
-    mode: st.mode, capLimit: st.capLimit, fragLimit: st.fragLimit, timeLimit: st.timeLimit,
+    mode: st.mode, version: st.version === '0.52' ? '0.52' : '0.75', v052: Number.isInteger(st.v052) ? st.v052 : V052_DEFAULT,
+    capLimit: st.capLimit, fragLimit: st.fragLimit, timeLimit: st.timeLimit,
     team1: st.teams[0], team2: st.teams[1], team3: st.teams[2], team4: st.teams[3],
-    teamCount: st.mode === 'dm' || st.mode === 'creative' || st.mode === 'babel' || st.mode === 'zombie' ? 2 : st.teamCount,
+    teamCount: st.mode === 'dm' || st.mode === 'zombie' ? 2 : st.teamCount,
     bots: st.bots, skill: st.skill, off: st.off, friendlyFire: st.friendlyFire, fallDamage: st.fallDamage !== false, sprintFire: !!st.sprintFire, blockPhysics: st.blockPhysics !== false,
-    lmsBonus: st.lmsBonus !== false, lmsReveal: st.lmsReveal !== false,
+    lmsBonus: st.lmsBonus !== false, lmsReveal: st.lmsReveal !== false, zombieBuild: !!st.zombieBuild, rotate: st.rotate !== false, ledge: !!st.ledge, sprintClimb: !!st.sprintClimb,
     map,
     motd: [`Welcome to ${st.name}`],
   });
@@ -541,7 +640,7 @@ $('levels-browse').onclick = () => openRepo(false);
 // saved into Saved levels, played at once (it is saved too: games load maps from there), or, from
 // the host map list, picked for the game being set up.
 const REPO_SITE = 'aos.party';
-const repo = { page: 1, pages: 0, total: 0, q: '', pick: false, seq: 0, busy: false };
+const repo = { page: 1, pages: 0, total: 0, q: '', pick: false, seq: 0, busy: false, subs: false };
 // (emoji and symbols the menu font has no glyphs for)
 const plain = (s) => String(s || '').replace(/[\u{1F000}-\u{1FFFF}\u2600-\u27BF\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
 function openRepo(pick) {
@@ -559,6 +658,24 @@ async function loadRepo() {
   const grid = $('repo-grid'), seq = ++repo.seq, base = AOS.mapsBase();
   $('repo-title').textContent = repo.pick ? 'Choose a map' : 'Map repository';
   $('repo-q').value = repo.q;
+  $('repo-subs').classList.toggle('on', !!repo.subs);
+  $('repo-subs').setAttribute('aria-pressed', repo.subs ? 'true' : 'false');
+  // Subscribed: the maps kept in this browser (offline too), searched here
+  if (repo.subs) {
+    let list = [];
+    try { list = (await LEVELS.list()).filter((l) => l.source?.site === REPO_SITE); } catch (e) { /* no storage */ }
+    if (seq !== repo.seq) return;
+    const q = repo.q.toLowerCase();
+    const maps = list.map((l) => ({ id: l.source.id, title: l.source.title || l.name, authors: l.source.authors || [], thumb: l.source.thumb || '' }))
+      .filter((m) => !q || m.title.toLowerCase().includes(q) || m.authors.some((a) => a.toLowerCase().includes(q)));
+    repo.pages = 1; repo.page = 1;
+    grid.innerHTML = '';
+    for (const m of maps) grid.append(repoCard(m));
+    repoMsg(maps.length ? `${maps.length} subscribed map${maps.length === 1 ? '' : 's'}, kept in this browser${repo.pick ? ': pick one for the game.' : '.'}`
+      : q ? `No subscribed maps match "${repo.q}".` : 'No subscribed maps yet: Subscribe to maps to keep them here.');
+    paintRepoPager();
+    return;
+  }
   repoMsg('Loading...');
   let data = null;
   try {
@@ -589,6 +706,7 @@ function repoSearch() {
   loadRepo();
 }
 $('repo-search').onclick = repoSearch;
+$('repo-subs').onclick = () => { repo.subs = !repo.subs; repo.page = 1; loadRepo(); };
 $('repo-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); repoSearch(); } });
 $('repo-prev').onclick = () => { if (repo.page > 1) { repo.page--; loadRepo(); } };
 $('repo-next').onclick = () => { if (repo.page < repo.pages) { repo.page++; loadRepo(); } };
@@ -607,14 +725,33 @@ async function repoFetch(m) {
   const vxl = await r.arrayBuffer();
   if (!LEVELS.valid(vxl)) throw new Error('it is not a classic 512x512 .vxl map');
   const authors = (Array.isArray(m.authors) ? m.authors : []).map(plain).filter(Boolean);
-  return { name: await addLevel(title, vxl, null, { site: REPO_SITE, id: m.id, title, authors }), had: false };
+  return { name: await addLevel(title, vxl, null, { site: REPO_SITE, id: m.id, title, authors, thumb: m.thumb }), had: false };
+}
+// Thumbnails a few at a time, a failed one tried again after a moment (the relay fetches at most a
+// few from the site at once and refuses the rest: a page of 32 asked all at once lost most of them)
+const thumbs = { queue: [], busy: 0 };
+function thumbQueue(img, url) { thumbs.queue.push({ img, url, tries: 0 }); thumbNext(); }
+function thumbNext() {
+  while (thumbs.busy < 3 && thumbs.queue.length) {
+    const t = thumbs.queue.shift();
+    if (!t.img.isConnected && t.tries) continue;   // (a page left behind)
+    thumbs.busy++;
+    const done = (ok) => {
+      thumbs.busy--;
+      if (!ok && ++t.tries < 4 && t.img.isConnected) setTimeout(() => { thumbs.queue.push(t); thumbNext(); }, 800 * t.tries);
+      thumbNext();
+    };
+    t.img.onload = () => done(true);
+    t.img.onerror = () => { t.img.removeAttribute('src'); done(false); };
+    t.img.src = t.url;
+  }
 }
 function repoCard(m) {
   const card = el('div', 'level-card repo-card');
   const id = Number(m.id) | 0, title = plain(m.title) || `Map ${id}`;
   const img = document.createElement('img');
-  img.className = 'level-thumb repo-thumb'; img.alt = ''; img.loading = 'lazy';
-  if (/^[0-9A-F]{1,16}$/.test(m.thumb)) img.src = `${AOS.mapsBase()}/thumb/${m.thumb}`;
+  img.className = 'level-thumb repo-thumb'; img.alt = '';   // (no lazy loading: thumbQueue paces them)
+  if (/^[0-9A-F]{1,16}$/.test(m.thumb)) thumbQueue(img, `${AOS.mapsBase()}/thumb/${m.thumb}`);
   const info = el('div', 'level-info');
   const name = el('div', 'level-name', title);
   const authors = (Array.isArray(m.authors) ? m.authors : []).map(plain).filter(Boolean);
@@ -645,8 +782,21 @@ function repoCard(m) {
       btns.append(button('Use', fetchThen(({ name }) => { pendingMap = 'saved:' + name; back(); })));
       return;
     }
+    // Subscribe keeps the map in this browser (Saved Maps in the host menus, offline too);
+    // Unsubscribe removes that copy
+    const sub = button('Subscribe', fetchThen(({ name }) => { repoMsg(`Subscribed to "${name}": it is in Saved Maps.`); normal(); }));
+    repoSaved(id).then((had) => {
+      if (!had || !sub.isConnected) return;
+      sub.textContent = 'Unsubscribe';
+      sub.onclick = async () => {
+        await LEVELS.remove(had.name);
+        repoMsg(`Unsubscribed from "${had.name}".`);
+        if (repo.subs) { card.remove(); return; }
+        normal();
+      };
+    });
     btns.append(
-      button('Save', fetchThen(({ name, had }) => repoMsg(had ? `Already in Saved levels as "${name}".` : `Saved "${name}" to Saved levels.`))),
+      sub,
       button('Play', () => {
         btns.innerHTML = '';
         btns.append(button('Skirmish', fetchThen(({ name }) => playLevel(name, 'skirmish'))), button('Host', fetchThen(({ name }) => playLevel(name, 'lan'))),
@@ -910,7 +1060,6 @@ const menuHandlers = {
   b: () => { if (screen !== 's-main') back(); },
 };
 const menuNav = AOS.padNavigator(menuHandlers);
-const lobbyNavs = [];   // one per pad, so pads do not confuse each other's presses
 
 // Browsers hand live gamepad data only to the frame that has focus (Firefox; Chromium for
 // some setups); once a player's game frame is focused, this page may see frozen or no pads.
@@ -941,21 +1090,15 @@ function tick() {
     return;
   }
   if (screen === 's-split') {
+    // (A on a gamepad nobody has yet makes it a player's; otherwise pads move about the menu as anywhere)
+    let claimed = false;
     pads.forEach((s, i) => {
       if (!s) return;
       const was = lastButtons[i] || [];
-      if (AOS.pressed(s, 0) && !(was[0] > 0.5) && !slots.some((x) => x && x.device === 'pad' && x.index === i)) {
-        joinSlot({ device: 'pad', index: i });
-      } else if (AOS.pressed(s, 1) && !(was[1] > 0.5) && slots.some((x) => x && x.device === 'pad' && x.index === i)) {
-        leaveSlot({ device: 'pad', index: i });
-      } else if (slots.some((x) => x && x.device === 'pad' && x.index === i)) {
-        (lobbyNavs[i] ||= AOS.padNavigator({ ...menuHandlers, b: undefined }))(s);   // a joined pad drives the lobby's buttons
-      } else {
-        lobbyNavs[i] = null;
-      }
+      if (AOS.pressed(s, 0) && !(was[0] > 0.5) && claimPad(i)) claimed = true;
       lastButtons[i] = s.buttons;
     });
-    return;
+    if (claimed) return;
   }
   if (settingsUi?.padTick(AOS.mergedSnapshot(pads))) return;
   menuNav(AOS.mergedSnapshot(pads));
@@ -966,29 +1109,11 @@ requestAnimationFrame(tick);
 window.addEventListener('keydown', (ev) => {
   if (frames.length || settingsUi?.capturing()) return;
   const typing = document.activeElement?.tagName === 'INPUT' && /text|search/.test(document.activeElement.type);
-  if (screen === 's-split' && ev.key === 'Enter' && !slots.some((s) => s && s.device === 'kb')
-      && !(document.activeElement?.tagName === 'BUTTON' || document.activeElement?.tagName === 'SELECT')) {
-    ev.preventDefault(); joinSlot({ device: 'kb' }); return;
-  }
-  if (screen === 's-split' && ev.key === 'Backspace' && !typing) { leaveSlot({ device: 'kb' }); return; }
   if (ev.key === 'Escape' && screen !== 's-main') { ev.preventDefault(); back(); }
   else if (ev.key === 'ArrowDown') { ev.preventDefault(); AOS.navMove($(screen), 1); }
   else if (ev.key === 'ArrowUp') { ev.preventDefault(); AOS.navMove($(screen), -1); }
   else if (!typing && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) { if (AOS.navAdjust(ev.key === 'ArrowLeft' ? -1 : 1)) ev.preventDefault(); }
 });
-// a tap on a free slot joins a touch player there; a mouse click joins the keyboard player
-let touchSeats = 0;
-$('slots').addEventListener('pointerup', (ev) => {
-  if (ev.target.tagName === 'BUTTON') return;
-  if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
-    const card = ev.target.closest('.slot');
-    const i = card && card.dataset.slot !== undefined ? Number(card.dataset.slot) : slots.indexOf(null);
-    if (i >= 0 && !slots[i]) { slots[i] = { device: 'touch', index: ++touchSeats }; paintSlots(); }
-  } else if (!slots.some((s) => s && s.device === 'kb')) {
-    joinSlot({ device: 'kb' });
-  }
-});
-
 // ---- full screen, installable page ----
 $('fullscreen').onclick = () => {
   if (document.fullscreenElement) { document.exitFullscreen?.(); return; }
@@ -1035,7 +1160,9 @@ if (!IN_APP) {
 // the offline copy (sw.js): set up once the page has loaded and settled, so its downloads do not
 // compete with the game's own on a first visit (not in the apps: they carry their files)
 if (!IN_APP && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  const registerSw = () => setTimeout(() => navigator.serviceWorker.register('sw.js').then(watchUpdates).catch(() => {}), 4000);
+  // (a first visit waits a few seconds so the offline copy does not compete with the game's own
+  // downloads; a return visit asks for a newer build at once: it is applied on load, watchUpdates)
+  const registerSw = () => setTimeout(() => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(watchUpdates).catch(() => {}), navigator.serviceWorker.controller ? 0 : 4000);
   if (document.readyState === 'complete') registerSw(); else window.addEventListener('load', registerSw, { once: true });
 }
 // Updates: the browser is asked for a newer build now and then (and on coming back to the tab); a
@@ -1043,8 +1170,25 @@ if (!IN_APP && 'serviceWorker' in navigator && (location.protocol === 'https:' |
 // game in progress is never reloaded: its pause menu only says the update installs on leaving.
 window.AOS_UPDATE_READY = false;
 function watchUpdates(reg) {
+  let asked = false, reloading = false, skipped = false;
+  // A newer build found just after the page loads, while nothing has started (no game, not hosting,
+  // not in a room), goes in at once: a reload takes the update. Later, or busy: the button.
+  const loadedAt = performance.now();
+  const idle = () => !frames.length && !lanSession && !(typeof LOBBY_UI !== 'undefined' && LOBBY_UI.session());
   const ready = () => {
-    if (!reg.waiting || !navigator.serviceWorker.controller) return;
+    if (!reg.waiting) return;
+    // a page loaded past the offline copy (Ctrl+Shift+R) is not controlled by it, but its game frame
+    // would be: the newer build goes in now, with nothing to reload here
+    // (never a reload: `asked` stays false. A first visit's own install passes through waiting too:
+    // that one activates by itself, and reloading for it killed a game started in the first seconds)
+    if (!navigator.serviceWorker.controller) { if (reg.active && !skipped) { skipped = true; reg.waiting.postMessage({ type: 'skipWaiting' }); } return; }
+    if (!asked && idle() && performance.now() - loadedAt < (window.AOS_AUTO_UPDATE_MS ?? 120000)) {   // (tests: AOS_AUTO_UPDATE_MS)
+      asked = true;
+      $('update-btn').hidden = false;
+      $('update-btn').textContent = 'Updating...';
+      reg.waiting.postMessage({ type: 'skipWaiting' });
+      return;
+    }
     window.AOS_UPDATE_READY = true;
     $('update-btn').hidden = false;
   };
@@ -1054,13 +1198,20 @@ function watchUpdates(reg) {
     w?.addEventListener('statechange', () => { if (w.state === 'installed') ready(); });
   });
   ready();
+  check();   // (now: a reload finds a newer build straight away)
   setTimeout(check, 30000);
   setInterval(check, 15 * 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
   window.addEventListener('online', check);
   // (only after the button: the very first install also changes the controller, mid-game perhaps)
-  let asked = false, reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (asked && !reloading) { reloading = true; location.reload(); } });
+  // (and only while nothing runs: an update found idle can take over a moment after a game has begun;
+  // that game is never reloaded, the button waits for after it)
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!asked || reloading) return;
+    if (!idle()) { asked = false; window.AOS_UPDATE_READY = true; $('update-btn').textContent = 'Update available: reload'; $('update-btn').hidden = false; return; }
+    reloading = true;
+    location.reload();
+  });
   $('update-btn').onclick = () => {
     if (frames.length) return;   // (not while a game runs: the button is not shown then anyway)
     asked = true;

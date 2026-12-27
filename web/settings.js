@@ -10,7 +10,7 @@ function buildSettings(root, slot, opts = {}) {
 
   const tabs = el('div', 'tabs');
   const pages = {};
-  for (const [id, label] of [['general', 'General'], ['keyboard', 'Keyboard'], ['gamepad', 'Gamepad'], ['touch', 'Touch']]) {
+  for (const [id, label] of [['general', 'General'], ['keyboard', 'Keyboard'], ['gamepad', 'Gamepad'], ['touch', 'Touch'], ['files', 'Files']]) {
     const b = el('button', 'tab nav', label);
     b.onclick = () => show(id);
     b.dataset.tab = id;
@@ -22,6 +22,7 @@ function buildSettings(root, slot, opts = {}) {
   function show(id) {
     for (const [k, v] of Object.entries(pages)) v.hidden = k !== id;
     for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === id);
+    pages[id].refresh?.();
   }
 
   function save() {
@@ -51,10 +52,13 @@ function buildSettings(root, slot, opts = {}) {
   g.append(check('Hold to aim', 'holdAim'));
   g.append(check('Show FPS and ping', 'showFps'));
   g.append(check('Chat background', 'chatShadow'));
+  g.append(select('Chat and kill feed order', 'chatOrder', [['top', 'Newest on top'], ['bottom', 'Newest at the bottom']]));
   g.append(check('Voxlap-style models', 'voxlapModels'));
   g.append(check('Show arms', 'playerArms'));
+  g.append(check('Chat sound', 'chatSound', 'Beta 0.52\'s chat sound'));
+  g.append(select('Look and sound', 'look052', [['0.75', '0.75'], ['0.52', '0.52'], ['game', 'Match the game']], 'Beta 0.52\'s HUD digits, map marks and sounds'));
   g.append(el('h3', '', 'Performance'));
-  g.append(select('Resolution', 'resolution', [['auto', AOS.lowEnd ? 'Auto (low)' : 'Auto'], ['1', '100%'], ['0.75', '75%'], ['0.5', '50%']]));
+  g.append(select('Resolution', 'resolution', [['auto', AOS.lowEnd ? 'Auto (low)' : 'Auto'], ['1', '100%'], ['0.75', '75%'], ['0.5', '50%']], 'Auto also lowers it while the game cannot keep up'));
   g.append(select('View distance', 'viewDistance', [[128, '128 (normal)'], [96, '96'], [64, '64 (fast)']], 'Also brings the fog closer'));
   g.append(check('Half frame rate', 'halfRate', 'Saves battery'));
 
@@ -114,6 +118,49 @@ function buildSettings(root, slot, opts = {}) {
   const tr = el('button', 'nav', 'Reset layout');
   tr.onclick = () => { p.touchLayout = {}; p.touchButtons = {}; save(); tr.textContent = 'Layout reset'; };
   tc.append(tr);
+
+  // ---- files: iron sights and the player's own game files (custom.js) ----
+  const fl = pages.files;
+  fl.append(select('Iron sights', 'sights', [['classic', 'Classic'], ['dot', 'Dot only']], 'Dot: a small dot instead of the gun when aiming'));
+  if (typeof CUSTOM !== 'undefined') {
+    fl.append(el('h3', '', 'Your own game files'));
+    fl.append(el('p', 'hint', 'Replace the game\'s pictures, models and sounds with your own, as in the classic game\'s png, kv6 and wav folders (e.g. png/semi.png, smg.png and shotgun.png for the iron sights). Kept in this browser; used from the next game you join.'));
+    const picker = (dir) => {
+      const i = document.createElement('input');
+      i.type = 'file';
+      i.multiple = true;
+      if (dir) i.webkitdirectory = true; else i.accept = '.png,.kv6,.wav';
+      i.onchange = async () => {
+        const r = await CUSTOM.add(i.files);
+        status.textContent = `${r.added} file${r.added === 1 ? '' : 's'} added${r.skipped ? `, ${r.skipped} skipped (not a png, kv6 or wav file, or too big)` : ''}.`;
+        paintFiles();
+      };
+      i.click();
+    };
+    const bAdd = el('button', 'nav', 'Add files...');
+    bAdd.onclick = () => picker(false);
+    const bDir = el('button', 'nav', 'Add a game folder...');
+    bDir.onclick = () => picker(true);
+    const bClear = el('button', 'nav', 'Remove all');
+    bClear.onclick = async () => { await CUSTOM.clear(); status.textContent = 'All your files removed.'; paintFiles(); };
+    const bar = el('div', 'buttons');
+    bar.append(bAdd, bDir, bClear);
+    const status = el('p', 'hint', '');
+    const listEl = el('div', 'custom-files');
+    fl.append(bar, status, listEl);
+    const paintFiles = async () => {
+      const files = await CUSTOM.list();
+      listEl.innerHTML = '';
+      if (!files.length) listEl.append(el('p', 'hint', 'None yet: the game\'s own files are used.'));
+      for (const f of files) {
+        const rm = el('button', 'nav small', 'Remove');
+        rm.onclick = async () => { await CUSTOM.remove(f.path); paintFiles(); };
+        listEl.append(row(`${f.path} (${Math.max(1, Math.round(f.size / 1024))} KB)`, rm));
+      }
+    };
+    paintFiles();
+    fl.refresh = paintFiles;
+  }
 
   function rebuild(tab) {
     window.removeEventListener('keydown', onKey, true);

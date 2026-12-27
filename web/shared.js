@@ -34,6 +34,22 @@ const AOS = (() => {
       return (u.origin + u.pathname.replace(/\/relay$/, '')).replace(/\/+$/, '') + '/maps';
     } catch (e) { return null; }
   }
+  // a round trip to the game relay in ms (an HTTP request to its /health), or null: rooms' ping
+  // estimate (lobby.js)
+  async function relayRtt() {
+    try {
+      const u = new URL(relayUrl().replace(/^ws/, 'http'));
+      u.pathname = u.pathname.replace(/\/relay$/, '').replace(/\/+$/, '') + '/health';
+      const best = [];
+      for (let i = 0; i < 2; i++) {
+        const t = performance.now();
+        const r = await fetch(u.toString(), { cache: 'no-store' });
+        if (!r.ok) return null;
+        best.push(performance.now() - t);
+      }
+      return Math.round(Math.min(...best));
+    } catch (e) { return null; }
+  }
   function serversUrl() {
     if (CFG.servers) return CFG.servers;
     const u = new URL(relayUrl().replace(/^ws/, 'http'));
@@ -106,6 +122,7 @@ const AOS = (() => {
     ['tool_block', 'Block', 50, 'Weapons'],
     ['tool_gun', 'Gun', 51, 'Weapons'],
     ['tool_grenade', 'Grenade', 52, 'Weapons'],
+    ['tool_pickaxe', 'Pickaxe (0.52)', 53, 'Weapons'],
     ['last_tool', 'Last tool', 81, 'Weapons'],
     ['change_weapon', 'Choose gun', 46, 'Weapons'],
     ['cube_color_sample', 'Pick color', 69, 'Block'],
@@ -157,8 +174,10 @@ const AOS = (() => {
       color: ['#ff8c00', '#00b4ff', '#ff3cc8', '#ffe600'][(slot - 1) & 3],   // own colour in free-for-all games
       sensitivity: 5, invertY: false, fov: 70, volume: 8,
       holdAim: false, showFps: false, chatShadow: true, voxlapModels: false, playerArms: false,
+      // Beta 0.52's chat sound in every game; its look and sound: '0.75', '0.52' or 'game' (in 0.52 games)
+      chatSound: true, look052: '0.75',
       padLook: 180, padInvertY: false, padDeadzone: 0.18, padSprintToggle: true,
-      resolution: 'auto', viewDistance: 128, halfRate: false,
+      resolution: 'auto', viewDistance: 128, halfRate: false, sights: 'classic', chatOrder: 'top',
       touchMode: 'auto', touchScheme: 'modern', touchOpacity: 0.5, touchLookH: 5, touchLookV: 5,
       touchInvertY: false, touchFireStick: false, touchVibrate: false, touchLayout: {}, touchButtons: {},
       keys, pad,
@@ -200,6 +219,7 @@ const AOS = (() => {
       `show_fps = ${v(p.showFps)}`, `voxlap_models = ${v(p.voxlapModels)}`, 'force_displaylist = 0',
       'smooth_fog = 0', 'ambient_occlusion = 0', `camera_fov = ${Number(p.fov).toFixed(2)}`,
       `hold_down_sights = ${v(p.holdAim)}`, `chat_shadow = ${v(p.chatShadow)}`, `show_player_arms = ${v(p.playerArms)}`,
+      `chat_sound = ${v(p.chatSound !== false)}`, `look_052 = ${p.look052 === '0.52' ? 1 : p.look052 === 'game' ? 2 : 0}`,
       `render_distance = ${Math.max(32, Math.min(128, Number(p.viewDistance) || 128))}`,
       '', '[controls]'];
     for (const [id] of KEY_ACTIONS) lines.push(`${id} = ${p.keys[id] | 0}`);
@@ -285,7 +305,9 @@ const AOS = (() => {
       return true;
     }
     if (e.tagName === 'SELECT') {
-      e.selectedIndex = Math.max(0, Math.min(e.options.length - 1, e.selectedIndex + dir));
+      let i = e.selectedIndex + dir;   // (past options hidden for this mode)
+      while (i >= 0 && i < e.options.length && e.options[i].hidden) i += dir;
+      if (i >= 0 && i < e.options.length) e.selectedIndex = i;
       e.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     }
@@ -331,7 +353,7 @@ const AOS = (() => {
   });
 
   return {
-    CFG, params, relayUrl, serversUrl, lobbyBase, mapsBase, parseAddress,
+    CFG, params, relayUrl, relayRtt, serversUrl, lobbyBase, mapsBase, parseAddress,
     KEYCODE_TO_GLFW, keyName, KEY_ACTIONS, PAD_BUTTONS, PAD_ACTIONS, PAD_DPAD_BITS,
     defaultProfile, loadProfile, saveProfile, cleanName, configIni, lowEnd, touchDevice, renderScale,
     snapshot, mergedSnapshot, pressed, stick,

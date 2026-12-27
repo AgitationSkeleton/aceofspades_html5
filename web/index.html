@@ -24,7 +24,6 @@
     <label class="row big-name"><span class="label">Name</span><input id="name" class="nav" type="text" maxlength="15" spellcheck="false"></label>
     <div class="buttons column">
       <button class="nav big update" id="update-btn" hidden>Update available: reload</button>
-      <button class="nav big" id="connect" hidden></button>
       <button class="nav big" id="skirmish-btn">Skirmish</button>
       <button class="nav big" data-go="s-multi">Multiplayer</button>
       <button class="nav" data-go="s-levels">Saved levels</button>
@@ -42,9 +41,10 @@
   <section id="s-multi" class="screen" hidden>
     <h2>Multiplayer</h2>
     <div class="buttons column">
+      <button class="nav" data-go="s-find" data-lobby>Find game</button>
       <button class="nav" id="online-host" data-lobby>Host a game</button>
       <button class="nav" data-go="s-joincode" data-lobby>Join by code</button>
-      <button class="nav" data-go="s-find" data-lobby>Find game</button>
+      <button class="nav" id="connect" hidden></button>
       <button class="nav" data-go="s-lan">LAN</button>
       <button class="nav" data-go="s-bt">Bluetooth</button>
       <button class="nav" data-go="s-servers" data-free>Servers</button>
@@ -58,6 +58,7 @@
     <h2>Find game</h2>
     <div class="toolbar">
       <input id="find-q" class="nav" type="search" placeholder="Search" spellcheck="false">
+      <select id="find-ver" class="nav" aria-label="Version"><option value="all">All versions</option><option value="0.75">0.75</option><option value="0.52">0.52</option></select>
       <button class="nav" id="find-refresh">Refresh</button>
       <button class="nav" data-back>Back</button>
     </div>
@@ -91,6 +92,7 @@
     <div class="buttons">
       <button class="nav big" id="room-go">Ready</button>
       <button class="nav" id="room-team">Switch team</button>
+      <button class="nav" id="room-end" hidden>End game</button>
       <button class="nav" id="room-leave">Leave</button>
     </div>
   </section>
@@ -142,7 +144,7 @@
     <h2>High scores</h2>
     <div class="toolbar">
       <select id="scores-period" class="nav" aria-label="Period"><option value="week">This week</option><option value="all">All time</option></select>
-      <select id="scores-mode" class="nav" aria-label="Mode"><option value="all">Every mode</option><option value="tdm">Team deathmatch</option><option value="dm">Deathmatch</option><option value="ctf">Capture the flag</option><option value="babel">Babel</option><option value="zombie">Zombie Infection</option></select>
+      <select id="scores-mode" class="nav" aria-label="Mode"><option value="all">Every mode</option><option value="tdm">Team deathmatch</option><option value="dm">Free-for-all deathmatch</option><option value="ctf">Capture the flag</option><option value="babel">Babel</option><option value="zombie">Zombie Infection</option></select>
       <button class="nav" data-back>Back</button>
     </div>
     <div class="list" id="scores-list"></div>
@@ -166,6 +168,7 @@
     <div class="toolbar">
       <input id="repo-q" class="nav" type="search" placeholder="Search maps and authors" aria-label="Search maps and authors" maxlength="40" spellcheck="false" autocomplete="off" enterkeyhint="search">
       <button class="nav" id="repo-search">Search</button>
+      <button class="nav" id="repo-subs" aria-pressed="false">Subscribed</button>
       <button class="nav" id="repo-prev" aria-label="Previous page">&lt;</button>
       <span class="hint repo-page" id="repo-page"></span>
       <button class="nav" id="repo-next" aria-label="Next page">&gt;</button>
@@ -197,17 +200,21 @@
 
   <section id="s-split" class="screen" hidden>
     <h2>Splitscreen</h2>
-    <p class="hint"><b>A</b> / <b>Enter</b> / <b>tap</b> to join. <b>B</b> / <b>Backspace</b> to leave.</p>
-    <div class="slots" id="slots"></div>
-    <label class="row"><span class="label">Two players</span>
+    <p class="hint">Pick how many play and each player's controls, then the game. (<b>A</b> on a gamepad makes it the next player's.)</p>
+    <label class="row"><span class="label">Players</span>
+      <select id="split-count" class="nav"><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+    <div id="split-players"></div>
+    <p class="warn" id="split-problem" hidden></p>
+    <label class="row" id="split2-row"><span class="label">Two views</span>
       <select id="split2" class="nav"><option value="tb">Top and bottom</option><option value="lr">Side by side</option></select></label>
-    <label class="row"><span class="label">Two on one touch screen</span>
+    <label class="row" id="facing-row"><span class="label">Two on one touch screen</span>
       <select id="facing" class="nav"><option value="opposite">Facing each other</option><option value="same">The same way</option></select></label>
     <label class="row"><span class="label">Sound</span>
       <select id="splitsound" class="nav"><option value="one">Player 1 only</option><option value="all">Every player</option></select></label>
     <div class="buttons">
+      <button class="nav big" id="split-skirmish">Skirmish</button>
       <button class="nav big" id="split-connect" hidden></button>
-      <button class="nav big" id="split-servers" data-free>Choose server</button>
+      <button class="nav" id="split-servers" data-free>Choose server</button>
       <button class="nav" id="split-direct" data-free>Join by address</button>
       <button class="nav" id="split-lan">LAN game</button>
       <button class="nav" data-back>Back</button>
@@ -244,8 +251,21 @@
       <select id="host-readyup" class="nav" aria-label="Start rule"><option value="1">Start when everyone is ready</option><option value="0">Host starts any time</option></select></span></div>
     <label class="row"><span class="label">Mode</span>
       <select id="host-mode" class="nav"><option value="ctf">Capture the flag</option><option value="tdm">Team deathmatch</option><option value="dm">Deathmatch (free-for-all)</option><option value="babel">Babel</option><option value="creative">Creative</option><option value="zombie">Zombie Infection</option></select></label>
+    <label class="row" id="host-version-row"><span class="label">Version</span>
+      <select id="host-version" class="nav" title="0.52: the 2011 beta's rules, ticked below"><option value="0.75" selected>0.75</option><option value="0.52">0.52 (2011 beta rules)</option></select></label>
+    <div class="row" id="host-v052-row"><span class="label">0.52 rules</span><span class="weapon-list v052-list">
+        <label title="Head 100, torso 40, arms and legs 25"><input type="checkbox" class="nav" data-v052="1" checked>0.52 rifle damage</label>
+        <label title="No SMG or shotgun"><input type="checkbox" class="nav" data-v052="2" checked>Rifle only</label>
+        <label><input type="checkbox" class="nav" data-v052="4" checked>No sprint</label>
+        <label title="From a lower fall, growing faster"><input type="checkbox" class="nav" data-v052="8" checked>0.52 fall damage</label>
+        <label title="Three hits break a block (two in 0.75)"><input type="checkbox" class="nav" data-v052="16" checked>3-hit blocks</label>
+        <label title="Its own tool (key 5): a block hit every 0.2 s within 3 blocks; the spade then digs three blocks a second with either button. Off with the Spade below"><input type="checkbox" class="nav" data-v052="32" checked><canvas class="wicon" data-kv6="pickaxe" width="48" height="20"></canvas>Pickaxe</label>
+        <label title="None with the sights up, a little from the hip"><input type="checkbox" class="nav" data-v052="64" checked>0.52 spread</label>
+        <label title="Rifle 10 + 40 rounds, two grenades"><input type="checkbox" class="nav" data-v052="128" checked>0.52 ammo</label>
+        <label title="The spade and the pickaxe hurt players as 0.75's spade does (0.52 had no melee damage)"><input type="checkbox" class="nav" data-v052="256">Melee damage</label>
+      </span></div>
     <label class="row"><span class="label">Map</span>
-      <select id="host-map" class="nav"><option value="random">Random map</option><option value="Border_Hallway">Border Hallway</option><optgroup id="host-saved" label="Saved levels"></optgroup><option value="import">Import level...</option><option value="maprepo" id="host-maprepo">Browse map repository...</option></select></label>
+      <select id="host-map" class="nav"><option value="random">Random map</option><option value="Border_Hallway">Border Hallway</option><optgroup id="host-subs" label="Saved Maps"></optgroup><optgroup id="host-saved" label="Saved levels"></optgroup><option value="import">Import level...</option><option value="maprepo" id="host-maprepo">Browse map repository...</option></select></label>
     <label class="row" id="host-type-row"><span class="label">Map type</span>
       <select id="host-type" class="nav"><option value="any">Surprise me</option>
         <optgroup label="Natural"><option value="classic" selected>Rolling hills</option><option value="island">Island</option><option value="inland">Valley</option><option value="archipelago">Archipelago</option><option value="floating">Floating islands</option><option value="flat">Flatlands</option></optgroup>
@@ -255,22 +275,27 @@
     <label class="row" id="host-size-row"><span class="label">World size</span>
       <select id="host-size" class="nav"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option><option value="huge" selected>Huge</option></select>
       <span class="hint" id="host-size-hint"></span></label>
+    <label class="row" id="host-rotate-row"><span class="label">New map each round</span><input id="host-rotate" class="nav" type="checkbox" checked title="A fresh random map of the same kind after every round"></label>
     <input id="host-file" type="file" accept=".vxl,.toml" multiple hidden>
     <label class="row" id="host-caps-row"><span class="label">Captures to win</span><input id="host-caps" class="nav" type="number" min="1" max="50" value="10"></label>
     <label class="row" id="host-frags-row"><span class="label">Frag limit</span><input id="host-frags" class="nav" type="number" min="0" max="255" value="30"></label>
     <label class="row" id="host-time-row"><span class="label" id="host-time-label">Time limit (min)</span><input id="host-time" class="nav" type="number" min="0" max="120" value="15"></label>
     <label class="row" id="host-teamcount-row"><span class="label">Teams</span>
-      <select id="host-teams" class="nav"><option value="2">Two teams</option><option value="3">Three teams</option><option value="4">Four teams</option></select></label>
+      <select id="host-teams" class="nav"><option value="1" id="host-teams-one">One team</option><option value="2">Two teams</option><option value="3">Three teams</option><option value="4">Four teams</option></select></label>
     <div class="row" id="host-teams-row"><span class="label">Team names</span><span class="inline-pair">
       <input id="host-t1name" class="nav" type="text" maxlength="10" value="Blue" aria-label="Team 1 name"><input id="host-t1color" class="nav" type="color" value="#0000ff" aria-label="Team 1 colour">
       <input id="host-t2name" class="nav" type="text" maxlength="10" value="Green" aria-label="Team 2 name"><input id="host-t2color" class="nav" type="color" value="#00ff00" aria-label="Team 2 colour">
       <span id="host-t3" class="inline-pair"><input id="host-t3name" class="nav" type="text" maxlength="10" value="Red" aria-label="Team 3 name"><input id="host-t3color" class="nav" type="color" value="#ff0000" aria-label="Team 3 colour"></span>
-      <span id="host-t4" class="inline-pair"><input id="host-t4name" class="nav" type="text" maxlength="10" value="Yellow" aria-label="Team 4 name"><input id="host-t4color" class="nav" type="color" value="#ffe600" aria-label="Team 4 colour"></span></span></div>
+      <span id="host-t4" class="inline-pair"><input id="host-t4name" class="nav" type="text" maxlength="10" value="Yellow" aria-label="Team 4 name"><input id="host-t4color" class="nav" type="color" value="#ffe600" aria-label="Team 4 colour"></span>
+      <button id="host-teams-reset" class="nav" type="button" title="Back to the usual names and colours">Reset</button></span></div>
     <label class="row" id="host-ff-row"><span class="label">Friendly fire</span><input id="host-ff" class="nav" type="checkbox"></label>
     <label class="row" id="host-fall-row"><span class="label">Fall damage</span><input id="host-fall" class="nav" type="checkbox" checked></label>
     <label class="row" id="host-sprintfire-row"><span class="label">Fire while sprinting</span><input id="host-sprintfire" class="nav" type="checkbox"></label>
     <label class="row" id="host-lmsbonus-row"><span class="label">Last Man Standing bonus</span><input id="host-lmsbonus" class="nav" type="checkbox" checked title="The last survivor moves, fires and reloads half as fast again"></label>
     <label class="row" id="host-lmsreveal-row"><span class="label">Reveal Last Man Standing</span><input id="host-lmsreveal" class="nav" type="checkbox" checked title="The last survivor shows on everyone's map"></label>
+    <label class="row" id="host-zbuild-row"><span class="label">Zombies can build</span><input id="host-zbuild" class="nav" type="checkbox" title="Zombies get the block as well as their arms"></label>
+    <label class="row" id="host-sprintclimb-row"><span class="label">Climb while sprinting</span><input id="host-sprintclimb" class="nav" type="checkbox" title="A block can be stepped up without letting go of sprint"></label>
+    <label class="row" id="host-ledge-row"><span class="label">Crouch keeps you on ledges</span><input id="host-ledge" class="nav" type="checkbox" title="As in Minecraft: crouching, you cannot walk off an edge"></label>
     <label class="row" id="host-blockphys-row"><span class="label">Block physics</span><input id="host-blockphys" class="nav" type="checkbox" checked></label>
     <div class="row"><span class="label">Bots</span><span class="inline-pair">
       <select id="host-bots" class="nav" aria-label="Bots"><option value="0">None</option><option>2</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option><option>16</option><option>20</option><option>24</option></select>
@@ -278,12 +303,12 @@
     <div class="row"><span class="label">Weapons</span><span class="weapon-rules">
       <select id="host-wpreset" class="nav" aria-label="Weapon preset"><option value="0">Everything</option><option value="56">Guns only</option><option value="39">Spade and building</option><option value="55">Spade only</option><option value="32">No grenades</option><option value="8">No spade</option><option value="custom">Custom</option></select>
       <span class="weapon-list">
-        <label><input type="checkbox" class="nav" data-off="1" checked><canvas class="wicon" data-kv6="semi" width="48" height="16"></canvas>Rifle</label>
-        <label><input type="checkbox" class="nav" data-off="2" checked><canvas class="wicon" data-kv6="smg" width="48" height="16"></canvas>SMG</label>
-        <label><input type="checkbox" class="nav" data-off="4" checked><canvas class="wicon" data-kv6="shotgun" width="48" height="16"></canvas>Shotgun</label>
-        <label><input type="checkbox" class="nav" data-off="8" checked><canvas class="wicon" data-kv6="spade" width="48" height="16"></canvas>Spade</label>
-        <label><input type="checkbox" class="nav" data-off="16" checked><canvas class="wicon" data-kv6="block" width="48" height="16"></canvas>Blocks</label>
-        <label><input type="checkbox" class="nav" data-off="32" checked><canvas class="wicon" data-kv6="grenade" width="48" height="16"></canvas>Grenades</label>
+        <label><input type="checkbox" class="nav" data-off="1" checked><canvas class="wicon" data-kv6="semi" width="48" height="20"></canvas>Rifle</label>
+        <label><input type="checkbox" class="nav" data-off="2" checked><canvas class="wicon" data-kv6="smg" width="48" height="20"></canvas>SMG</label>
+        <label><input type="checkbox" class="nav" data-off="4" checked><canvas class="wicon" data-kv6="shotgun" width="48" height="20"></canvas>Shotgun</label>
+        <label><input type="checkbox" class="nav" data-off="8" checked><canvas class="wicon" data-kv6="spade" width="48" height="20"></canvas>Spade</label>
+        <label><input type="checkbox" class="nav" data-off="16" checked><canvas class="wicon" data-kv6="block" width="48" height="20"></canvas>Blocks</label>
+        <label><input type="checkbox" class="nav" data-off="32" checked><canvas class="wicon" data-kv6="grenade" width="48" height="20"></canvas>Grenades</label>
       </span></span></div>
     </div>
     <div id="host-status" class="hint"></div>
@@ -334,6 +359,7 @@
 
 <script src="config.js"></script>
 <script src="shared.js"></script>
+<script src="custom.js"></script>
 <script src="settings.js"></script>
 <script src="flyby.js"></script>
 <script src="kv6icon.js"></script>

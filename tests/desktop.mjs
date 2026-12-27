@@ -21,7 +21,7 @@ const packaged = process.env.AOS_DESKTOP_EXE ? path.resolve(process.env.AOS_DESK
 const exe = packaged || path.join(ROOT, 'client', 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
 const app = await electron.launch({
   executablePath: exe,
-  args: [...(packaged ? [] : [path.join(ROOT, 'client')]), '--test-window', `--user-data=${userData}`, '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  args: [...(packaged ? [] : [path.join(ROOT, 'client')]), '--test-window', `--user-data=${userData}`, ...(process.env.LITE_GL === 'swiftshader' || process.platform !== 'win32' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'])],
 });
 try {
   await app.context().addInitScript(() => {

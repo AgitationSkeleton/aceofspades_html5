@@ -74,11 +74,14 @@ export const MAP_TYPES = ['classic', 'island', 'inland', 'archipelago', 'floatin
 export const MAP_THEMED = ['classic', 'island', 'inland', 'archipelago', 'floating', 'flat', 'canyon'];
 export const MAP_THEMES = ['normal', 'tropical', 'hell', 'snow'];
 
+export const V052_DEFAULT = 255;
 export function cleanSettings(s = {}, old = {}) {
   s = s && typeof s === 'object' ? s : {};
   const mode = MODES.includes(s.mode) ? s.mode : old.mode || 'ctf';
-  // no teams in free-for-all; 3 and 4 teams only in Capture the flag and Team deathmatch
-  const teamCount = mode === 'dm' ? 0 : mode === 'ctf' || mode === 'tdm' ? intIn(s.teamCount, 2, 4, old.teamCount || 2) : 2;
+  // no teams in free-for-all; 3 and 4 teams in Capture the flag, Team deathmatch, Babel and
+  // Creative; Creative may also have one team (everybody together)
+  const teamCount = mode === 'dm' ? 0 : mode === 'ctf' || mode === 'tdm' || mode === 'babel' ? intIn(s.teamCount, 2, 4, old.teamCount || 2)
+    : mode === 'creative' ? intIn(s.teamCount, 1, 4, old.teamCount || 2) : 2;
   const teams = [];
   for (let i = 0; i < 4; i++) {
     const t = Array.isArray(s.teams) && s.teams[i] && typeof s.teams[i] === 'object' ? s.teams[i] : {};
@@ -89,29 +92,41 @@ export function cleanSettings(s = {}, old = {}) {
   let map = { kind: 'random', seed: 0 };
   if (s.map && typeof s.map === 'object') {
     if (s.map.kind === 'random') {
-      const type = MAP_TYPES.includes(s.map.type) ? s.map.type : 'classic';
+      // ('any': Surprise me; theme 'random': picked as the game starts, with the seed: 0 until then)
+      const type = MAP_TYPES.includes(s.map.type) || s.map.type === 'any' ? s.map.type : 'classic';
+      const themed = type === 'any' || MAP_THEMED.includes(type);
       map = {
         kind: 'random', seed: intIn(s.map.seed, 0, 0xffffffff, 0), size: ['small', 'medium', 'large', 'huge'].includes(s.map.size) ? s.map.size : 'huge',
-        type, theme: MAP_THEMED.includes(type) && MAP_THEMES.includes(s.map.theme) ? s.map.theme : 'normal',
+        type, theme: themed && (MAP_THEMES.includes(s.map.theme) || s.map.theme === 'random') ? s.map.theme : 'normal',
       };
     }
     else if (s.map.kind === 'bundled' || s.map.kind === 'saved') map = { kind: s.map.kind, name: cleanText(s.map.name, 40) || 'Map' };
   }
+  // the game version: 0.75, or 0.52 (the 2011 beta's rules, docs/AOS-052.md; its only gun is the rifle)
+  const version = s.version === '0.52' || (s.version === undefined && old.version === '0.52') ? '0.52' : '0.75';
+  // which of 0.52's rules (V052_* in hostserver/web/extras.h: 1 rifle damage, 2 rifle only, 4 no sprint,
+  // 8 fall damage, 16 three-hit blocks, 32 pickaxe, 64 spread, 128 ammo, 256 melee damage); 0 in 0.75.
+  // An update without it (an older page) keeps the room's; a new 0.52 room: all but melee damage
+  const v052 = version !== '0.52' ? 0 : intIn(s.v052, 0, 511, Number.isInteger(old.v052) && old.v052 ? old.v052 : V052_DEFAULT);
   return {
     name: cleanText(s.name, 40) || old.name || 'Online game',
-    mode, teamCount, teams, map,
+    mode, version, v052, teamCount, teams, map,
     capLimit: intIn(s.capLimit, 1, 50, 10),
     fragLimit: intIn(s.fragLimit, 0, 255, 30),
     timeLimit: intIn(s.timeLimit, 0, 120, 15),
     bots: intIn(s.bots, 0, 24, 0),
     skill: intIn(s.skill, 0, 100, 45),
-    off: intIn(s.off, 0, 63, 0),
+    off: intIn(s.off, 0, 63, 0) | (v052 & 2 ? 6 : 0),   // (0.52's rifle only: no SMG or shotgun)
     friendlyFire: !!s.friendlyFire,
     fallDamage: s.fallDamage !== false,
-    sprintFire: !!s.sprintFire,
+    sprintFire: !!s.sprintFire && !(v052 & 4),   // (0.52 had no sprint)
     blockPhysics: s.blockPhysics !== false,
     lmsBonus: s.lmsBonus !== false,
     lmsReveal: s.lmsReveal !== false,
+    zombieBuild: !!s.zombieBuild,
+    rotate: s.rotate !== false,
+    ledge: !!s.ledge,
+    sprintClimb: !!s.sprintClimb,
     maxPlayers: intIn(s.maxPlayers, 2, MAX_MEMBERS, 16),
     readyUp: s.readyUp !== false,
   };
@@ -194,6 +209,8 @@ export class Room {
         break;
       }
       case 'ready': m.ready = !!o.ready; this.changed(); break;
+      // the host's round trip to the game relay (ms), for Find game's ping estimate
+      case 'net': if (isHost && Number.isFinite(o.rtt)) this.hostRtt = Math.max(0, Math.min(5000, Math.round(o.rtt))); break;
       case 'team': {
         const n = this.settings.teamCount;
         m.team = o.team === null || n === 0 ? null : intIn(o.team, 0, n - 1, null);
@@ -417,9 +434,10 @@ export class Room {
     const s = this.settings;
     const hostName = this.members.get(this.host)?.name || '';
     return {
-      code: this.code, name: s.name, hostName, access: this.access, phase: this.phase, mode: s.mode,
+      code: this.code, name: s.name, hostName, access: this.access, phase: this.phase, mode: s.mode, version: s.version, v052: s.v052 || 0,
       map: s.map.kind === 'random' ? 'Random' : s.map.name, teamCount: s.teamCount,
       players: this.humans(), bots: s.bots, maxPlayers: s.maxPlayers, created: this.created,
+      hostRtt: Number.isFinite(this.hostRtt) ? this.hostRtt : null,
       icons: this.layout().slice(0, 32).map((x) => [x.kind === 'bot' ? 'b' : 'h', x.team ?? -1, (x.color[0] << 16) | (x.color[1] << 8) | x.color[2]]),
     };
   }
@@ -470,7 +488,7 @@ export class LobbyList {
       if (now - r.at > 45000) { this.rooms.delete(code); continue; }
       const e = r.entry;
       if (!e) continue;
-      const hay = `${e.name} ${e.hostName} ${e.mode} ${e.map}`.toLowerCase();
+      const hay = `${e.name} ${e.hostName} ${e.mode} ${e.map} ${e.version || '0.75'}`.toLowerCase();
       if (words.every((w) => hay.includes(w))) out.push(e);
     }
     return out.sort((a, b) => b.players - a.players || a.created - b.created).slice(0, 200);

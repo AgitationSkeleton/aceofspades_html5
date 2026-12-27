@@ -10,6 +10,10 @@
 	it, bring it to your own base to score; it drops where its carrier dies. Our client draws
 	them from "\x01B team x y z" (a base) and "\x01I team x y z carrier" (an intel; carrier -1
 	when it lies on the ground), and the scores from "\x01S a b c d".
+
+	Babel with 3 or 4 teams works the same way with one neutral flag instead of an intel per team
+	("\x01I 4 ..."): it starts on the tower top; take it to your own base to score, and it goes back
+	up. Creative may have one team only: everybody on the first (extras.c).
 */
 #include <emscripten.h>
 #include <Server/Block.h>
@@ -83,7 +87,7 @@ int teams_count(void) { return count; }
 EMSCRIPTEN_KEEPALIVE void host_teams(int n, int rgb2, int rgb3, const char* name2, const char* name3)
 {
 	server_t* server = get_server();
-	count = n < 2 ? 2 : n > 4 ? 4 : n;
+	count = n < 1 ? 1 : n > 4 ? 4 : n;   // (1: Creative's one team)
 	measure_land(server);
 	team_rgb[2] = rgb2 & 0xFFFFFF;
 	team_rgb[3] = rgb3 & 0xFFFFFF;
@@ -155,6 +159,15 @@ static struct {
 } T[4];
 static int scores[4];
 static int multi_ctf = 0;
+static int babel_on  = 0;   // (Babel: the one neutral flag, N, in place of the teams' intel)
+static struct {
+	vector3f_t home, intel;
+	int        carrier;
+} N = {.carrier = -1};
+#define NEUTRAL 4
+// Babel's tower top (extras.c BABEL_*): the neutral flag starts in its middle
+#define BABEL_CX 256
+#define BABEL_CY 256
 
 int mctf_on(void) { return multi_ctf; }
 int mctf_score(int team) { return team >= 0 && team < 4 ? scores[team] : 0; }
@@ -162,7 +175,10 @@ int mctf_score(int team) { return team >= 0 && team < 4 ? scores[team] : 0; }
 static void tell_intel(server_t* server, player_t* only, int t)
 {
 	char line[64];
-	snprintf(line, sizeof line, "I %d %.1f %.1f %.1f %d", t, T[t].intel.x, T[t].intel.y, T[t].intel.z, T[t].carrier);
+	if (t == NEUTRAL)
+		snprintf(line, sizeof line, "I %d %.1f %.1f %.1f %d", t, N.intel.x, N.intel.y, N.intel.z, N.carrier);
+	else
+		snprintf(line, sizeof line, "I %d %.1f %.1f %.1f %d", t, T[t].intel.x, T[t].intel.y, T[t].intel.z, T[t].carrier);
 	extras_tell_line(server, only, line);
 }
 static void tell_scores(server_t* server, player_t* only)
@@ -187,19 +203,32 @@ void teams_tell_info(server_t* server, player_t* player)
 	for (int t = 0; t < count; t++) {
 		snprintf(line, sizeof line, "B %d %.1f %.1f %.1f", t, T[t].base.x, T[t].base.y, T[t].base.z);
 		extras_tell_line(server, player, line);
-		tell_intel(server, player, t);
+		if (!babel_on)
+			tell_intel(server, player, t);
 	}
+	if (babel_on)
+		tell_intel(server, player, NEUTRAL);
 	tell_scores(server, player);
 }
 
-// a new round: bases in each team's area, intel beside them
-void mctf_reset(server_t* server, int on)
+// a new round: bases in each team's area, intel beside them (Babel: the neutral flag on the tower).
+// mode: 0 neither, 1 Capture the flag, 2 Babel
+void mctf_reset(server_t* server, int mode)
 {
-	multi_ctf = on && count > 2;
+	multi_ctf = mode && count > 2;
+	babel_on  = multi_ctf && mode == 2;
 	memset(scores, 0, sizeof scores);
+	N.carrier = -1;
 	if (!multi_ctf)
 		return;
 	mapvxl_t* map = &server->s_map.map;
+	if (babel_on) {
+		int cx = BABEL_CX * map->size_x / 512, cy = BABEL_CY * map->size_y / 512;
+		N.home.x = cx + 0.5F;
+		N.home.y = cy + 0.5F;
+		N.home.z = mapvxl_find_top_block(map, cx, cy);
+		N.intel  = N.home;
+	}
 	for (int t = 0; t < count; t++) {
 		int x, y, z;
 		if (!dry_spot(server, t, &x, &y, &z)) {
@@ -243,29 +272,38 @@ void mctf_drop(server_t* server, player_t* p)
 {
 	if (!multi_ctf)
 		return;
-	for (int t = 0; t < count; t++) {
-		if (T[t].carrier != p->id)
+	for (int t = 0; t <= NEUTRAL; t++) {
+		if (t >= count && t != NEUTRAL)
+			continue;
+		vector3f_t* intel   = t == NEUTRAL ? &N.intel : &T[t].intel;
+		int*        carrier = t == NEUTRAL ? &N.carrier : &T[t].carrier;
+		if (*carrier != p->id)
 			continue;
 		int x = (int) p->movement.position.x, y = (int) p->movement.position.y;
 		mapvxl_t* map = &server->s_map.map;
 		if (x < 0 || y < 0 || x >= map->size_x || y >= map->size_y) {
-			T[t].intel = T[t].home;
+			*intel = t == NEUTRAL ? N.home : T[t].home;
 		} else {
-			T[t].intel.x = x + 0.5F;
-			T[t].intel.y = y + 0.5F;
-			T[t].intel.z = mapvxl_find_top_block(map, x, y);
+			intel->x = x + 0.5F;
+			intel->y = y + 0.5F;
+			intel->z = mapvxl_find_top_block(map, x, y);
 		}
-		T[t].carrier = -1;
+		*carrier = -1;
 		char msg[80];
-		snprintf(msg, sizeof msg, "%s dropped the %s intel", p->name, team_name[t]);
+		if (t == NEUTRAL)
+			snprintf(msg, sizeof msg, "%s dropped the flag", p->name);
+		else
+			snprintf(msg, sizeof msg, "%s dropped the %s intel", p->name, team_name[t]);
 		extras_announce(server, msg);
 		tell_intel(server, NULL, t);
 	}
 }
 
-// the team's intel this player carries, or -1
+// the team's intel this player carries (NEUTRAL: Babel's flag), or -1
 static int carried(player_t* p)
 {
+	if (babel_on)
+		return N.carrier == p->id ? NEUTRAL : -1;
 	for (int t = 0; t < count; t++)
 		if (T[t].carrier == p->id)
 			return t;
@@ -287,6 +325,13 @@ int mctf_tick(server_t* server, int cap_limit)
 			else { T[t].carrier = -1; tell_intel(server, NULL, t); }
 		}
 	}
+	if (babel_on && N.carrier >= 0) {
+		player_t* c = by_id(server, N.carrier);
+		if (!c || c->state != STATE_READY || !c->alive || c->team >= count) {
+			if (c) mctf_drop(server, c);
+			else { N.carrier = -1; tell_intel(server, NULL, NEUTRAL); }
+		}
+	}
 	player_t *p, *tmp;
 	HASH_ITER(hh, server->players, p, tmp)
 	{
@@ -295,20 +340,37 @@ int mctf_tick(server_t* server, int cap_limit)
 		float px = p->movement.position.x, py = p->movement.position.y, pz = p->movement.position.z + 2.4F;   // (feet)
 		int   e  = carried(p);
 		if (e >= 0) {
-			T[e].intel.x = px;
-			T[e].intel.y = py;
-			T[e].intel.z = pz;
+			vector3f_t* intel = e == NEUTRAL ? &N.intel : &T[e].intel;
+			intel->x = px;
+			intel->y = py;
+			intel->z = pz;
 			if (dist2(T[p->team].base, px, py, pz) < 9.0F) {
 				scores[p->team]++;
-				T[e].intel   = T[e].home;
-				T[e].carrier = -1;
 				char msg[96];
-				snprintf(msg, sizeof msg, "%s captured the %s intel for %s", p->name, team_name[e], team_name[p->team]);
+				if (e == NEUTRAL) {
+					N.intel   = N.home;
+					N.carrier = -1;
+					snprintf(msg, sizeof msg, "%s captured the flag for %s", p->name, team_name[p->team]);
+				} else {
+					T[e].intel   = T[e].home;
+					T[e].carrier = -1;
+					snprintf(msg, sizeof msg, "%s captured the %s intel for %s", p->name, team_name[e], team_name[p->team]);
+				}
 				extras_announce(server, msg);
 				tell_intel(server, NULL, e);
 				tell_scores(server, NULL);
 				if (cap_limit > 0 && scores[p->team] >= cap_limit)
 					return p->team;
+			}
+			continue;
+		}
+		if (babel_on) {
+			if (N.carrier < 0 && dist2(N.intel, px, py, pz) <= 6.25F) {
+				N.carrier = p->id;
+				char msg[80];
+				snprintf(msg, sizeof msg, "%s has the flag", p->name);
+				extras_announce(server, msg);
+				tell_intel(server, NULL, NEUTRAL);
 			}
 			continue;
 		}
@@ -326,15 +388,24 @@ int mctf_tick(server_t* server, int cap_limit)
 	return -1;
 }
 
+int mctf_babel(void) { return babel_on; }
+vector3f_t mctf_base(int team) { return T[team >= 0 && team < 4 ? team : 0].base; }
+
 // where a bot heads in 3 and 4 team Capture the flag: home with an intel, else the nearest enemy
-// intel no teammate carries. 0: no idea.
+// intel no teammate carries. Babel: home with the flag, else the flag (or after whoever has it).
+// 0: no idea; 1 an intel or the flag; 2 home with it; 3 after (or with) the flag's carrier.
 int mctf_goal(server_t* server, player_t* p, vector3f_t* goal)
 {
 	if (!multi_ctf || p->team >= count)
 		return 0;
 	if (carried(p) >= 0) {
 		*goal = T[p->team].base;
-		return 1;
+		return 2;
+	}
+	if (babel_on) {
+		player_t* c = N.carrier >= 0 ? by_id(server, N.carrier) : NULL;
+		*goal = c ? c->movement.position : N.intel;
+		return c ? 3 : 1;
 	}
 	float best = 1e12F;
 	int   pick = -1;
