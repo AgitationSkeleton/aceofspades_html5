@@ -344,7 +344,7 @@ int mctf_tick(server_t* server, int cap_limit)
 			intel->x = px;
 			intel->y = py;
 			intel->z = pz;
-			if (dist2(T[p->team].base, px, py, pz) < 9.0F) {
+			if (dist2(T[p->team].base, px, py, pz) < 9.0F && pz <= T[p->team].base.z + 0.5F) {   // (not from under it)
 				scores[p->team]++;
 				char msg[96];
 				if (e == NEUTRAL) {
@@ -365,7 +365,7 @@ int mctf_tick(server_t* server, int cap_limit)
 			continue;
 		}
 		if (babel_on) {
-			if (N.carrier < 0 && dist2(N.intel, px, py, pz) <= 6.25F) {
+			if (N.carrier < 0 && dist2(N.intel, px, py, pz) <= 6.25F && pz <= N.intel.z + 0.5F) {
 				N.carrier = p->id;
 				char msg[80];
 				snprintf(msg, sizeof msg, "%s has the flag", p->name);
@@ -375,7 +375,8 @@ int mctf_tick(server_t* server, int cap_limit)
 			continue;
 		}
 		for (int t = 0; t < count; t++) {
-			if (t == p->team || T[t].carrier >= 0 || dist2(T[t].intel, px, py, pz) > 6.25F)
+			// (feet at most half a block under the block it rests on: never from a tunnel under it)
+			if (t == p->team || T[t].carrier >= 0 || dist2(T[t].intel, px, py, pz) > 6.25F || pz > T[t].intel.z + 0.5F)
 				continue;
 			T[t].carrier = p->id;
 			char msg[80];

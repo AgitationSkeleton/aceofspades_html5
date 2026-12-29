@@ -75,8 +75,9 @@ uint8_t check_player_in_tent(server_t* server, player_t* player)
     vector3f_t playerPos = player->movement.position;
     vector3f_t tentPos   = server->protocol.gamemode.base[player->team];
 #ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the base too, as on piqueserver: within 3 blocks on each axis
+    // (from above its block only, as the intel: not from a tunnel under it)
     return (uint8_t) (fabsf(playerPos.x - tentPos.x) < 3.0f && fabsf(playerPos.y - tentPos.y) < 3.0f &&
-                      fabsf(playerPos.z - tentPos.z) < 3.5f);
+                      playerPos.z - tentPos.z > -3.5f && playerPos.z < tentPos.z);
 #endif
     if (((int) playerPos.z + 3 == (int) tentPos.z ||
          ((player->crouching || playerPos.z < 0) && (int) playerPos.z + 2 == (int) tentPos.z)) &&
@@ -168,8 +169,10 @@ uint8_t check_player_on_intel(server_t* server, player_t* player, uint8_t team)
 #ifdef __EMSCRIPTEN__ // AOS_EXTRAS: touching the intel takes it, as on piqueserver (pyspades
     // vector_collision: within 3 blocks on each axis); the exact block and height below missed dropped
     // intel and made touching it feel late
+    // (its z is the block it rests on, about 3 below a standing eye; z grows downwards. The eye must be
+    // above that block: from a tunnel underneath, the reach went up through the floor)
     return (uint8_t) (fabsf(player_pos.x - intel_pos.x) < 3.0f && fabsf(player_pos.y - intel_pos.y) < 3.0f &&
-                      fabsf(player_pos.z - intel_pos.z) < 3.5f);   // (its z is the block it rests on: about 3 below the eye)
+                      player_pos.z - intel_pos.z > -3.5f && player_pos.z < intel_pos.z);
 #endif
     vector3i_t player_pos_int = vec3f_to_vec3i(player_pos);
     vector3i_t intel_pos_int  = vec3f_to_vec3i(intel_pos);

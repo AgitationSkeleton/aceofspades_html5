@@ -1,7 +1,1 @@
-- **Big collapses no longer freeze or crash games:** cutting loose a floating island or a city building was slow enough to stall the host and drop players. The check is now far cheaper, and a piece of more than 10,000 blocks stays up.
-- **Ending a game brings everyone back to the room**, including players whose connection blinked at that moment.
-- **Bots** no longer jitter on edges (they are not held by "Crouch keeps you on ledges") and no longer fill the room's team columns.
-- **Intel pickup and hits are more reliable** on browser-hosted games: each player's position reaches the host ten times a second instead of once.
-- **Mouse capture:** clicking the game always captures the mouse again, and a browser that refuses the capture shows "Click to play".
-- **Browsers with WebGL switched off** (LibreWolf's default) now get instructions instead of an endless loading screen.
-- **Desktop app:** Create room works again.
+- **Intel and bases can no longer be touched from a tunnel underneath:** you have to dig up to them.
