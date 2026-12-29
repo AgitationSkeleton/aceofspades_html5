@@ -92,8 +92,11 @@ export default {
     const h = cors(req, env);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...h, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' } });
     if (p === '/health') return new Response('ok', { headers: h });
-    // writes only from the allowed pages
-    if (req.method === 'POST' && !originOk(req.headers.get('Origin'), env)) return json({ error: 'origin' }, 403, h);
+    // writes only from the allowed pages. (No Origin at all is let through: a browser always sends one
+    // on these requests, so only another site's page is kept out, and the desktop app's requests go
+    // through Electron's own network stack, client/main.js protocol.handle, which leaves it out.)
+    const origin = req.headers.get('Origin');
+    if (req.method === 'POST' && origin !== null && !originOk(origin, env)) return json({ error: 'origin' }, 403, h);
     const ws = /^\/lobby\/rooms\/([A-Z0-9]{1,8})\/ws$/.exec(p);
     if (ws) {
       if (String(req.headers.get('Upgrade')).toLowerCase() !== 'websocket') return json({ error: 'websocket' }, 426, h);

@@ -1,10 +1,7 @@
-- **Ace of Spades Beta 0.52** as a version choice when hosting: its rules (rifle only, the pickaxe, no sprint and others, each a tick), and its look and sound as a setting; rooms show their version, with a filter.
-- **Splitscreen made simple:** pick how many play and each player's controls and name on one screen, then Skirmish or a server.
-- **Babel with 3 and 4 teams** (one neutral flag), **Creative with 1, 3 or 4 teams**, and new host options: crouch keeps you on ledges, climb while sprinting, zombies can build, a new map each round.
-- **Bots** build stairs and bridges and dig to reach objectives, keep the teams balanced, no longer shoot through walls, and move steadily on ledges.
-- **Blocks cut off from the ground fall** again, as in the original game.
-- **Faster on modest hardware:** less work a frame, maps built three times faster, a smaller download, and Auto resolution lowers itself when the frame rate drops.
-- **Community maps:** subscribe to aos.party maps to keep them offline in Saved maps.
-- Fixes for hit registration and blood, the flag pickup range, block placement after a round, chat flinging the view, and updates no longer interrupting a game.
-- Still plays on regular 0.75 servers (piqueserver and SpadesX) as before.
-- The apps leave out the website's compressed copies of its files (the Android build had refused them).
+- **Big collapses no longer freeze or crash games:** cutting loose a floating island or a city building was slow enough to stall the host and drop players. The check is now far cheaper, and a piece of more than 10,000 blocks stays up.
+- **Ending a game brings everyone back to the room**, including players whose connection blinked at that moment.
+- **Bots** no longer jitter on edges (they are not held by "Crouch keeps you on ledges") and no longer fill the room's team columns.
+- **Intel pickup and hits are more reliable** on browser-hosted games: each player's position reaches the host ten times a second instead of once.
+- **Mouse capture:** clicking the game always captures the mouse again, and a browser that refuses the capture shows "Click to play".
+- **Browsers with WebGL switched off** (LibreWolf's default) now get instructions instead of an endless loading screen.
+- **Desktop app:** Create room works again.

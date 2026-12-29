@@ -102,6 +102,18 @@ const LOBBY_UI = (() => {
     if (lanSession?.kind === 'host' && lanSession.host.opts.kind === 'online') { lanSession.host.stop(); lanSession = null; }
   }
 
+  // the room is back in the lobby (the host ended the game): a member still in that game leaves it.
+  // Checked on every room update and on getting back in, not only on "ended", which a member whose
+  // connection was dropping at that moment never heard (they stayed in the match)
+  function leaveEndedGame(s) {
+    if (!s?.room || s.room.phase !== 'lobby' || amHost()) return;
+    if ($('play').hidden || lanSession?.kind !== 'join' || !s.playingGame || lanSession.code !== s.playingGame) return;
+    s.playingGame = '';
+    lanSession.join.stop();
+    lanSession = null;
+    stopPlay();
+    status('The host ended the game.');
+  }
   function onMessage(m) {
     const s = session;
     switch (m.t) {
@@ -113,17 +125,20 @@ const LOBBY_UI = (() => {
         status('');
         showAddress(m.room?.code || s.code);
         if (screen !== 's-room' && $('play').hidden) go('s-room');
+        leaveEndedGame(s);
         paint();
         break;
       case 'room':
         s.room = m.room;
         if (amHost() && m.room.phase === 'starting' && !s.starting) hostStart();
+        leaveEndedGame(s);
         paint();
         break;
       case 'chat': chatLine(m); break;
       case 'start': s.game = m.game; memberStart(m.game); break;
       case 'ended':
         if (!$('play').hidden && lanSession?.kind === 'join') { lanSession.join.stop(); lanSession = null; stopPlay(); }
+        s.playingGame = '';
         status('The host ended the game.');
         break;
       case 'notice': status(m.text); break;
@@ -169,6 +184,7 @@ const LOBBY_UI = (() => {
     if (!session) { j.stop(); return; }
     if (lanSession?.kind === 'join') lanSession.join.stop();
     lanSession = { kind: 'join', join: j, code: game };
+    session.playingGame = game;
     status('');
     playFlags = { room: '1', ...(teamFlag() || {}) };
     startPlay('lan:32887', [{ slot: 1, device: 'any' }], game);

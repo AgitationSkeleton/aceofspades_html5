@@ -466,6 +466,12 @@ document.addEventListener('pointerlockchange', () => {
   if (useKeyboard && connected && !menuOpen && !ended && !chatOpen && !touch?.editing) openMenu();
 });
 canvas.addEventListener('mousedown', () => canvas.focus());
+// Firefox refuses a lock that does not come straight from a click or key (and one asked too soon
+// after the last was let go), silently: then the mouse is just free. So while playing, a click on
+// the game takes the lock back itself, and a refused lock puts up the "Click to play" prompt.
+const wantLock = () => useKeyboard && running && connected && !menuOpen && !ended && !chatOpen && !gameChat && !touch?.active?.() && !saver;
+canvas.addEventListener('mousedown', () => { if (wantLock() && !document.pointerLockElement) canvas.requestPointerLock?.(); });
+document.addEventListener('pointerlockerror', () => { if (wantLock()) clickPrompt(); });
 
 // The game's own chat line (T, Y, /): with the pointer locked, the browser takes Esc to release
 // the lock and the game never sees it. So the page lets go of the pointer while the line is
@@ -476,7 +482,11 @@ function chatLock(typing) {
   if (typing === gameChat) return;
   gameChat = typing;
   if (typing) { if (document.pointerLockElement) document.exitPointerLock(); }
-  else if (!menuOpen && !ended && connected && document.hasFocus()) canvas.requestPointerLock?.();
+  else if (!menuOpen && !ended && connected && document.hasFocus()) {
+    canvas.requestPointerLock?.();
+    // (a browser that would not give it back without a click: ask for one)
+    setTimeout(() => { if (wantLock() && !document.pointerLockElement) clickPrompt(); }, 600);
+  }
 }
 
 // ---- gamepad ----
@@ -693,6 +703,7 @@ function toast(text, ms = 8000) {
 requestAnimationFrame(frame);
 
 function clickPrompt() {
+  if (document.querySelector('.click-prompt')) return;   // (one at a time)
   const b = document.createElement('div');
   b.className = 'click-prompt';
   b.textContent = 'Click to play';
@@ -718,7 +729,13 @@ setInterval(() => {
 }, 300);
 
 // ---- load the game ----
+// (no WebGL, the game cannot draw: say so and how to turn it on, rather than loading for ever.
+// LibreWolf, and Firefox with privacy settings, switch it off)
+const webglOk = (() => {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl') || c.getContext('experimental-webgl')); } catch (e) { return false; }
+})();
 const script = document.createElement('script');
 script.src = 'game/aos.js';
 script.onerror = () => status('Error', 'Could not load the game files.', [['Retry', reconnect]]);
-document.body.append(script);
+if (webglOk) document.body.append(script);
+else status('WebGL is switched off', 'The game needs WebGL to draw. LibreWolf: Settings, LibreWolf, tick Enable WebGL. Firefox and others: in about:config set webgl.disabled to false. Then reload the page.', [['Reload', reconnect], ['Main menu', leave]]);

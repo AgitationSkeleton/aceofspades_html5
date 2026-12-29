@@ -40,7 +40,7 @@ test('names are cleaned and made unique; [B] is for bots only', () => {
   assert.equal(r.members.get(a.id).name, 'deuce(2)');
 });
 
-test('teams: chosen, then balanced; bots fill the smaller team', () => {
+test('teams: chosen, then balanced; bots belong to the game, not the room', () => {
   const r = make();
   const h = join(r, 'H', { hostKey: 'k'.repeat(24) });
   r.message(h.st, { t: 'settings', settings: { mode: 'tdm', teamCount: 2, bots: 3 } });
@@ -50,9 +50,12 @@ test('teams: chosen, then balanced; bots fill the smaller team', () => {
   const teams = slots.map((s) => s.team);
   assert.deepEqual(teams.slice(0, 2).sort(), [0, 1]);
   assert.ok(Math.abs(teams.filter((t) => t === 0).length - teams.filter((t) => t === 1).length) <= 1);
-  assert.equal(slots.filter((s) => s.kind === 'bot').length, 3);
-  // four teams
+  assert.equal(slots.filter((s) => s.kind === 'bot').length, 0);
+  assert.equal(slots.length, 2);
+  // four teams: people spread over them
   r.message(h.st, { t: 'settings', settings: { mode: 'ctf', teamCount: 4, bots: 2 } });
+  join(r, 'B'); join(r, 'C');
+  r.message(a.st, { t: 'team', team: null });
   assert.equal(new Set(r.layout().map((s) => s.team)).size, 4);
   // DM: no teams
   r.message(h.st, { t: 'settings', settings: { mode: 'dm', teamCount: 4 } });

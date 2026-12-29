@@ -360,7 +360,8 @@ int physics_try_uncrouch(server_t* server, player_t* player)
 #ifdef __EMSCRIPTEN__ // AOS_EXTRAS: the host's "crouch keeps you on ledges" rule (the game: player.c)
 static int ledge_stop(server_t* server, player_t* player, float x, float y)
 {
-    if (!extras_ledge() || !player->crouching || player->airborne)
+    // (not for bots: their paths drop off edges, crouched or not; held there, one hovered at the lip)
+    if (!extras_ledge() || !player->crouching || player->airborne || !player->peer)
         return 0;
     vector3f_t q = player->movement.position;
     float      zf = q.z + 1.85f;

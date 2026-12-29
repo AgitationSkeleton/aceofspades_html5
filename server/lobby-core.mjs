@@ -392,11 +392,8 @@ export class Room {
       }
       slots.push({ kind: 'human', member: p.id, name: p.name, team, color: n ? s.teams[team].color : p.color, ready: p.id === this.host || p.ready, connected: p.connected, picked: p.team != null });
     }
-    for (let i = 0; i < s.bots; i++) {
-      let team = null;
-      if (n) { team = count.indexOf(Math.min(...count)); count[team]++; }
-      slots.push({ kind: 'bot', name: 'Bot', team, color: n ? s.teams[team].color : TEAM_COLORS[i % 4] });
-    }
+    // (no bots here: they are the game's, which puts them in whichever teams are short of people. Listed
+    // in the room they filled its columns and pushed people about; the room says how many there are)
     return slots;
   }
 

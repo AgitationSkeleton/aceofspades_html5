@@ -670,16 +670,19 @@ class Conn {
       this.udp.on('error', (e) => { debug('udp error', e.message); this.close(1011); });
       this.udp.bind(0);
     }
+    // (why and when it ended, for the log: a room's players dropping out is otherwise a mystery)
+    this.born = Date.now();
+    this.why = '';
     socket.on('data', (d) => this.data(d));
-    socket.on('end', () => this.cleanup());
-    socket.on('close', () => this.cleanup());
-    socket.on('error', () => this.cleanup());
+    socket.on('end', () => { this.why ||= 'ended by the page'; this.cleanup(); });
+    socket.on('close', () => { this.why ||= 'connection lost'; this.cleanup(); });
+    socket.on('error', (e) => { this.why ||= `network error ${e?.code || ''}`.trim(); this.cleanup(); });
     this.timer = setInterval(() => this.tick(), 10000);
     debug(`+ ${ip} (${conns.size})`);
   }
 
   tick() {
-    if (Date.now() - this.lastFrame > opt.idle * 1000) { this.close(1000); return; }
+    if (Date.now() - this.lastFrame > opt.idle * 1000) { this.why ||= `nothing for ${opt.idle} s`; this.close(1000); return; }
     this.sendFrame(0x9, Buffer.alloc(0));
   }
 
@@ -791,6 +794,7 @@ class Conn {
 
   close(code) {
     if (this.closed) return;
+    this.why ||= `closed by the relay (${code})`;
     const p = Buffer.alloc(2);
     p.writeUInt16BE(code, 0);
     this.sendFrame(0x8, p);
@@ -898,6 +902,8 @@ class RoomConn extends Conn {
       room.peers.set(this.peerId, this);
       this.send({ t: 'joined', code: room.code, info: room.info, id: this.peerId });
       room.host.send({ t: 'peer', id: this.peerId, local: this.ip === room.ip });
+      this.born = Date.now();
+      log(`room ${room.code}: player ${this.peerId} joined (${room.peers.size} in it)`);
     } else if (o.t === 'info' && r?.host === this) {
       r.info = cleanInfo(o.info);
     } else if (o.t === 'signal' && r) {
@@ -931,13 +937,15 @@ class RoomConn extends Conn {
     const r = this.room;
     if (!r) return;
     this.room = null;
+    const mins = ((Date.now() - this.born) / 60000).toFixed(1);
     if (r.host === this) {
       rooms.delete(r.code);
-      for (const p of r.peers.values()) { p.room = null; p.send({ t: 'closed' }); p.close(1000); }
-      log(`room ${r.code} closed`);
+      for (const p of r.peers.values()) { p.room = null; p.send({ t: 'closed' }); p.why = 'the room closed'; p.close(1000); }
+      log(`room ${r.code} closed after ${mins} min (host: ${this.why || 'left'}; ${r.peers.size} player(s) in it)`);
     } else {
       r.peers.delete(this.peerId);
       if (!r.host.closed) r.host.send({ t: 'left', id: this.peerId });
+      if (this.why !== 'the room closed') log(`room ${r.code}: player ${this.peerId} left after ${mins} min (${this.why || 'left'})`);
     }
   }
 }

@@ -58,7 +58,9 @@ extern float web_text_min_px;   // smallest readable text, in canvas pixels (the
 #define web_screensaver_on() web_screensaver   // watching bots (screensaver mode): spectate, camera follows them
 // (0.52 rules: three hits a block, docs/AOS-052.md)
 #define WEB_SPADE_DAMAGE(d) (web_mode == WEB_MODE_CREATIVE ? 100 : web_v052_rule(V052_BLOCKS) ? 34 : (d))
-#define WEB_POS_INTERVAL (web_flying(local_player_id) ? 0.05F : 1.0F)
+// (our host: 10 a second, so its picture of each player (intel touches, hits, what the others
+// see) is never a second behind; a vanilla server keeps the usual one a second)
+#define WEB_POS_INTERVAL (web_flying(local_player_id) ? 0.05F : web_ext_host ? 0.1F : 1.0F)
 // 3 and 4 team games: how many teams, each one's colour (0xRRGGBB, -1: none) and name (NULL: none)
 extern int web_team_count;
 extern int web_fraglimit;

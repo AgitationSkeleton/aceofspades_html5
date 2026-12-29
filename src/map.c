@@ -24,6 +24,9 @@
 #include <float.h>
 
 #include "window.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include "hashtable.h"
 #include "sound.h"
 #include "matrix.h"
@@ -240,6 +243,7 @@ static bool falling_blocks_pivot(void* key, void* value, void* user) {
 
 static const int DIRECTION_MASK[][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 
+#define MAP_COLLAPSE_MAX 10000
 static bool map_update_physics_sub(struct map_collapsing* collapsing, int x, int y, int z) {
 	if(y <= 1)
 		return false;
@@ -266,6 +270,14 @@ static bool map_update_physics_sub(struct map_collapsing* collapsing, int x, int
 
 	while(!minheap_isempty(&openlist)) { // find all connected blocks
 		struct minheap_block current = minheap_extract(&openlist);
+
+		// (a cut-off piece past MAP_COLLAPSE_MAX blocks stays up, as on our host, hostserver Nodes.c
+		// COLLAPSE_MAX: one that big, a floating island, took the game's memory and seconds to mesh)
+		if(closedlist.size > MAP_COLLAPSE_MAX) {
+			minheap_destroy(&openlist);
+			ht_destroy(&closedlist);
+			return false;
+		}
 
 		if(pos_keyy(current.pos) <= 1) { // stop at indestructible ground layer
 			minheap_destroy(&openlist);
@@ -295,6 +307,10 @@ static bool map_update_physics_sub(struct map_collapsing* collapsing, int x, int
 	}
 
 	minheap_destroy(&openlist);
+	if(closedlist.size > MAP_COLLAPSE_MAX) {   // (the cap again: the last ones found at the very end)
+		ht_destroy(&closedlist);
+		return false;
+	}
 
 	float pivot[3] = {0, 0, 0};
 	ht_iterate(&closedlist, pivot, falling_blocks_pivot);
@@ -379,7 +395,12 @@ static bool falling_blocks_collision(void* key, void* value, void* user) {
 	return map_isair(v[0], v[1], v[2]);
 }
 
+// (a big piece landing: debris from a spread of about 400 of its blocks, not two particles for every
+// one of up to MAP_COLLAPSE_MAX, which stalled the game)
+static int particle_step = 1, particle_i = 0;
 static bool falling_blocks_particles(void* key, void* value, void* user) {
+	if(particle_i++ % particle_step)
+		return true;
 	uint32_t pos = *(uint32_t*)key;
 	uint32_t color = *(uint32_t*)value;
 	struct map_collapsing* collapsing = (struct map_collapsing*)user;
@@ -419,6 +440,8 @@ static bool falling_blocks_update(void* obj, void* user) {
 		sound_create(SOUND_WORLD, &sound_bounce, collapsing->p.x, collapsing->p.y, collapsing->p.z);
 
 		if(absf(collapsing->v.y) < 0.1F) {
+			particle_step = collapsing->voxel_count > 400 ? collapsing->voxel_count / 400 : 1;
+			particle_i = 0;
 			ht_iterate(&collapsing->voxels, collapsing, falling_blocks_particles);
 			ht_destroy(&collapsing->voxels);
 
@@ -446,7 +469,10 @@ void map_collapsing_update(float dt) {
 	// (the browser build has no threads: falling_blocks_worker never ran, so nothing cut off from
 	// the ground ever fell here while the server had it gone. Its work is done here instead, a
 	// few checks a frame; each found structure leaves the map at once, falling_blocks_pivot)
-	for(int n = 0; n < 24 && channel_size(&map_work_queue) > 0; n++) {
+	// (at most about 4 ms a frame: a grenade on a floating island queues ~160 checks of up to
+	// MAP_COLLAPSE_MAX blocks each; the rest wait for the next frames)
+	double budget_end = emscripten_get_now() + 4.0;
+	for(int n = 0; n < 64 && channel_size(&map_work_queue) > 0 && (n == 0 || emscripten_get_now() < budget_end); n++) {
 		struct map_work_packet work;
 		channel_await(&map_work_queue, &work);
 		struct map_collapsing collapsing;

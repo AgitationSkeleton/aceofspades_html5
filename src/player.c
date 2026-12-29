@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <limits.h>
+#include <string.h>
 
 #include "common.h"
 #include "camera.h"
@@ -1110,7 +1111,8 @@ void player_coordsystem_adjust2(struct Player* p) {
 // already, you move freely). The server does the same (physics_box_clip_move).
 static int ledge_stop(struct Player* p, float x, float y) {
 #ifdef __EMSCRIPTEN__
-	if(!web_ledge() || !p->input.keys.crouch || p->physics.airborne)
+	// (not for the host's bots, "[B] ...": it lets them drop, so held here they jittered at the edge)
+	if(!web_ledge() || !p->input.keys.crouch || p->physics.airborne || !strncmp(p->name, "[B] ", 4))
 		return 0;
 	float zf = p->pos.z + 1.85F;   // (just under the crouched feet)
 	int now = player_clipbox(p->pos.x - 0.45F, p->pos.y - 0.45F, zf) || player_clipbox(p->pos.x + 0.45F, p->pos.y - 0.45F, zf)
