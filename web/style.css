@@ -18,7 +18,8 @@
 html, body { margin: 0; height: 100%; background: #000; color: var(--text); }
 [hidden] { display: none !important; }
 button, input, select, summary { font: inherit; color: inherit; }
-img { image-rendering: pixelated; }
+/* (no dragging pictures: a dragged logo left the menu taking no clicks) */
+img { image-rendering: pixelated; -webkit-user-drag: none; user-select: none; }
 code { color: var(--yellow); }
 b { color: var(--yellow); font-weight: normal; }
 

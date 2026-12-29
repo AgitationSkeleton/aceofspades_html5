@@ -709,6 +709,12 @@ static double physics_time_fast = 0.0F;
 #define PHYSICS_STEP_TIME (1.0 / 60.0)
 
 static void main_loop_iteration(void) {
+#ifdef __EMSCRIPTEN__
+	// (a set frame rate: this frame of the screen's is skipped, the last one stays shown; 1 ms early is
+	// near enough, so 60 on a 120 Hz screen is every other frame, not every third)
+	if(web_fps_cap > 0 && window_time() - last_frame_start < 1.0 / web_fps_cap - 0.001)
+		return;
+#endif
 	double dt = window_time() - last_frame_start;
 	last_frame_start = window_time();
 

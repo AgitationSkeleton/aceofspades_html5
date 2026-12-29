@@ -1043,7 +1043,12 @@ window.addEventListener('message', (ev) => {
   if (ev.data.type === 'aos-leave') {
     const i = frames.findIndex((f) => f.slot === ev.data.slot);
     if (i >= 0) { frames[i].iframe.remove(); frames.splice(i, 1); }
-    if (!frames.length) stopPlay(); else layout();
+    if (!frames.length) { stopPlay(); return; }
+    layout();
+    // (the one that left may have had the keyboard: give it to the keyboard player left, or the
+    // first view, so the game left behind takes input; it softlocked mid-setup otherwise)
+    const kb = frames.find((f) => f.device !== 'pad') || frames[0];
+    try { kb.iframe.focus(); kb.iframe.contentWindow.focus(); } catch (e) { /* loading */ }
   }
 });
 
@@ -1233,7 +1238,7 @@ lockLandscape();
 function keyboardLock() {
   const k = navigator.keyboard;
   if (!k?.lock) return;
-  if (document.fullscreenElement) k.lock(['KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyR', 'KeyS', 'KeyD', 'KeyA', 'Tab']).catch(() => {});
+  if (document.fullscreenElement) k.lock(['KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyR', 'KeyS', 'KeyD', 'KeyA', 'Tab', 'Escape']).catch(() => {});
   else k.unlock();
 }
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) lockLandscape(); keyboardLock(); });

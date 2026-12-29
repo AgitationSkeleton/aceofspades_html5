@@ -60,7 +60,8 @@ function buildSettings(root, slot, opts = {}) {
   g.append(el('h3', '', 'Performance'));
   g.append(select('Resolution', 'resolution', [['auto', AOS.lowEnd ? 'Auto (low)' : 'Auto'], ['1', '100%'], ['0.75', '75%'], ['0.5', '50%']], 'Auto also lowers it while the game cannot keep up'));
   g.append(select('View distance', 'viewDistance', [[128, '128 (normal)'], [96, '96'], [64, '64 (fast)']], 'Also brings the fog closer'));
-  g.append(check('Half frame rate', 'halfRate', 'Saves battery'));
+  if (!['screen', 'half', '60', '40', '30'].includes(p.frameRate)) p.frameRate = p.halfRate ? 'half' : 'screen';
+  g.append(select('Frame rate', 'frameRate', [['screen', 'As the screen'], ['half', 'Half the screen'], ['60', '60'], ['40', '40'], ['30', '30']], 'Lower saves battery; a set rate can be smoother on screens that are not 60 Hz'));
 
   // ---- keyboard ----
   const k = pages.keyboard;

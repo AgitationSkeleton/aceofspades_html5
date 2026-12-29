@@ -35,6 +35,12 @@ const arg = (name) => {
   return a === undefined ? null : a.slice(name.length + 1);
 };
 const TEST = arg('--test-window') !== null;
+// Linux: through X11 (XWayland) unless told otherwise. On Wayland, full screen kept Alt+Tab from
+// working and the captured mouse stopped short of looking all the way up or down; X11 has neither
+// problem. --ozone-platform=wayland (or AOS_WAYLAND=1) keeps Wayland.
+if (process.platform === 'linux' && arg('--ozone-platform') === null && !process.env.AOS_WAYLAND) {
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
+}
 if (arg('--user-data')) app.setPath('userData', path.resolve(arg('--user-data')));
 
 const GAME = path.resolve(arg('--site')

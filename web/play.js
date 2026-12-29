@@ -100,6 +100,15 @@ function pixelSize() {
 // second draws at a lower resolution, a fifth less a step, down to half. A step that does not
 // help (the processor is what is slow, not the graphics) is taken back and no more are tried; at
 // 57 or more for a while it steps back up. Remembered for the next game on this device. ----
+// Frame rate (Settings): the screen's own, half of it, or 60 / 40 / 30 a second (the game skips
+// frames to keep to it: web_frame_cap). An old "Half frame rate" tick is Half.
+const frameRateMode = () => (['screen', 'half', '60', '40', '30'].includes(profile.frameRate) ? profile.frameRate : profile.halfRate ? 'half' : 'screen');
+function applyFrameRate() {
+  if (!Module._web_frame_interval) return;
+  const f = frameRateMode();
+  Module._web_frame_interval(f === 'half' ? 2 : 1);
+  Module._web_frame_cap?.(/^\d+$/.test(f) ? Number(f) : 0);
+}
 const autoRes = (() => {
   const KEY = 'aos.autoRes', STEP = 0.8, MIN = 0.5, LOW = 40, HIGH = 57, SPAN = 4;
   let f = 1;
@@ -149,7 +158,7 @@ function applySettings(p) {
   writeConfig();
   Module._web_apply_config();
   Module._web_pad_speed(profile.padLook * Math.PI / 180);
-  Module._web_frame_interval(profile.halfRate ? 2 : 1);
+  applyFrameRate();
   Module._web_resize(...pixelSize());
   Module._web_set_chat_flip?.(profile.chatOrder === 'bottom' ? 1 : 0);
   if (touch && !saver) touch.show(touch.mode() === 'on' || (touch.mode() === 'auto' && touch.active()));
@@ -269,7 +278,7 @@ var Module = {
       }, 150);
     }
     Module._web_pad_speed(profile.padLook * Math.PI / 180);
-    setTimeout(() => Module._web_frame_interval(profile.halfRate ? 2 : 1), 0); // (after main() sets up the loop)
+    setTimeout(applyFrameRate, 0); // (after main() sets up the loop)
   },
   onGameEvent(type, detail) {
     if (type === 'connecting') status('Connecting...', serverLabel, [['Cancel', leave]]);
@@ -444,6 +453,11 @@ $('m-copy').onclick = async () => {
   setTimeout(() => { $('m-copy').textContent = 'Copy join link'; }, 2500);
 };
 
+// Esc in full screen (Keyboard Lock takes it, keyboardLock: a tap no longer drops out of full screen,
+// holding it still does): it lets go of the mouse here, which opens the menu as before
+window.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && document.pointerLockElement && !gameChat && !chatOpen) document.exitPointerLock();
+}, true);
 // keyboard in menus (the game ignores input while paused)
 window.addEventListener('keydown', (ev) => {
   if (!menuOpen && $('status').hidden) return;
@@ -539,7 +553,8 @@ function frame() {
   const now = performance.now(), dt = Math.min(0.1, (now - lastFrameAt) / 1000);
   lastFrameAt = now;
   trackSpeed(dt);
-  autoRes.sample(dt, running && connected && !menuOpen && !ended && !chatOpen && !document.hidden);
+  // (not with a set frame rate: 30 or 40 a second is chosen, not the game struggling)
+  autoRes.sample(dt, running && connected && !menuOpen && !ended && !chatOpen && !document.hidden && frameRateMode() === 'screen');
   if (!embedded && padMode !== 'none') {
     const pads = [...(navigator.getGamepads?.() || [])].map(AOS.snapshot);
     padSnap = padMode === 'any' ? AOS.mergedSnapshot(pads) : pads[Number(padMode)] || null;
@@ -632,7 +647,7 @@ $('chat-text').addEventListener('keydown', (e) => {
 function keyboardLock() {
   const k = navigator.keyboard;
   if (!k?.lock) return;
-  if (document.fullscreenElement) k.lock(['KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyR', 'KeyS', 'KeyD', 'KeyA', 'Tab']).catch(() => {});
+  if (document.fullscreenElement) k.lock(['KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyR', 'KeyS', 'KeyD', 'KeyA', 'Tab', 'Escape']).catch(() => {});
   else k.unlock();
 }
 if (!embedded) document.addEventListener('fullscreenchange', keyboardLock);

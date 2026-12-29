@@ -268,20 +268,23 @@ const LOBBY_UI = (() => {
     const open = Math.max(0, Math.min(8, st.maxPlayers - humans));
     if (st.teamCount) {
       const cols = el('div', 'team-cols');
-      for (let t = 0; t < st.teamCount; t++) {
+      // (Zombie Infection: everyone starts a survivor and the game picks who turns: one column)
+      const zombie = st.mode === 'zombie';
+      const shown = zombie ? 1 : st.teamCount;
+      for (let t = 0; t < shown; t++) {
         const col = el('div', 'team-col');
         const h = el('div', 'team-name', st.teams[t].name);
         h.style.color = `rgb(${st.teams[t].color.join(',')})`;
         col.append(h);
-        for (const x of r.slots.filter((y) => y.team === t)) col.append(slotRow(x, r));
+        for (const x of r.slots.filter((y) => zombie || y.team === t)) col.append(slotRow(zombie ? { ...x, team: 0, color: st.teams[0].color } : x, r));
         cols.append(col);
       }
-      // the open places go to the shortest columns, so the teams come out even
+      // every column padded with open places to the same length, so the teams look even (one at a
+      // time to the shortest left one column a place longer whenever they did not divide evenly)
       const lists = [...cols.children];
-      for (let i = 0; i < open; i++) {
-        const c = lists.reduce((a, b) => (b.children.length < a.children.length ? b : a));
-        c.append(slotRow({ kind: 'empty', color: [70, 70, 70] }, r));
-      }
+      const longest = Math.max(...lists.map((c) => c.children.length - 1));   // (- the team name)
+      const rows = Math.max(longest, Math.ceil((humans + open) / shown));
+      for (const c of lists) while (c.children.length - 1 < rows) c.append(slotRow({ kind: 'empty', color: [70, 70, 70] }, r));
       box.append(cols);
     } else {
       for (const x of r.slots) box.append(slotRow(x, r));

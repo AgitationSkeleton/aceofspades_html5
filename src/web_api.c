@@ -134,6 +134,11 @@ EMSCRIPTEN_KEEPALIVE void web_text_min(float px, float top) {
 }
 
 int web_frame_n = 1;   // (window_swapping keeps it)
+// a set frame rate (Settings > Frame rate: 60, 40, 30), 0: the screen's; main.c skips frames to keep to it
+float web_fps_cap = 0;
+EMSCRIPTEN_KEEPALIVE void web_frame_cap(int fps) {
+	web_fps_cap = fps >= 10 && fps <= 240 ? (float)fps : 0;
+}
 EMSCRIPTEN_KEEPALIVE void web_frame_interval(int n) {
 	web_frame_n = n < 1 ? 1 : (n > 4 ? 4 : n);
 	emscripten_set_main_loop_timing(EM_TIMING_RAF, web_frame_n);

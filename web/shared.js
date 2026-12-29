@@ -177,9 +177,9 @@ const AOS = (() => {
       // Beta 0.52's chat sound in every game; its look and sound: '0.75', '0.52' or 'game' (in 0.52 games)
       chatSound: true, look052: '0.75',
       padLook: 180, padInvertY: false, padDeadzone: 0.18, padSprintToggle: true,
-      resolution: 'auto', viewDistance: 128, halfRate: false, sights: 'classic', chatOrder: 'top',
+      resolution: 'auto', viewDistance: 128, halfRate: false, frameRate: 'screen', sights: 'classic', chatOrder: 'top',
       touchMode: 'auto', touchScheme: 'modern', touchOpacity: 0.5, touchLookH: 5, touchLookV: 5,
-      touchInvertY: false, touchFireStick: false, touchVibrate: false, touchLayout: {}, touchButtons: {},
+      touchInvertY: false, touchFireStick: true, touchVibrate: false, touchLayout: {}, touchButtons: {},
       keys, pad,
     };
   }

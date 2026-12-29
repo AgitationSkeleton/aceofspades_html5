@@ -133,6 +133,9 @@ export class Lobby {
     this.sql.exec('CREATE INDEX IF NOT EXISTS used_t ON used (t)');
     // addresses that sent a name the rules refuse (names.js), until when (lobby-core.mjs, IGNORE_MS)
     this.sql.exec('CREATE TABLE IF NOT EXISTS ignored (ip TEXT PRIMARY KEY, until INTEGER)');
+    // what Discord was told of each room, kept here (not only in memory): a restart of this object
+    // forgot it and posted the same room's start again and again
+    this.sql.exec('CREATE TABLE IF NOT EXISTS posted (code TEXT PRIMARY KEY, opened INTEGER, started INTEGER, phase TEXT, t INTEGER)');
     this.list = new LobbyList();
     this.key = null;
     this.discord = new Discord(env);
@@ -180,13 +183,23 @@ export class Lobby {
   tellDiscord(code) {
     const e = this.list.rooms.get(code)?.entry;
     if (!e) { if (!this.list.rooms.has(code)) this.posted.delete(code); return; }
-    const was = this.posted.get(code) || { opened: false, startedAt: 0, phase: '' };
+    let was = this.posted.get(code);
+    if (!was) {
+      const row = this.sql.exec('SELECT opened, started, phase FROM posted WHERE code = ?', code).toArray()[0];
+      was = row ? { opened: !!row.opened, startedAt: Number(row.started) || 0, phase: String(row.phase || '') } : { opened: false, startedAt: 0, phase: '' };
+    }
+    const before = JSON.stringify(was);
     const starting = e.phase === 'playing' && was.phase !== 'playing' && Date.now() - was.startedAt > 600000;
     // (the opening is told once the host has had 20 s to set the room up, or with the first start)
     if (!was.opened && (starting || Date.now() - (e.created || 0) >= 20000)) { was.opened = true; if (!starting) this.discord.room(e, false); }
     if (starting) { was.startedAt = Date.now(); this.discord.room(e, true); }
     was.phase = e.phase;
     this.posted.set(code, was);
+    if (JSON.stringify(was) !== before) {
+      const now = Date.now();
+      this.sql.exec('INSERT OR REPLACE INTO posted (code, opened, started, phase, t) VALUES (?, ?, ?, ?, ?)', code, was.opened ? 1 : 0, was.startedAt, was.phase, now);
+      this.sql.exec('DELETE FROM posted WHERE t < ?', now - 7 * 24 * 3600 * 1000);   // (a week is plenty)
+    }
     if (this.posted.size > 2000) for (const c of this.posted.keys()) { if (!this.list.rooms.has(c)) this.posted.delete(c); }
   }
   async fetch(req) {

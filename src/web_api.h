@@ -103,6 +103,7 @@ int web_v052_rule(int bit);   // a 0.52 game with this V052_* rule
 // player's choice: 0 = 0.75, 1 = 0.52, 2 = as the game (0.52 in 0.52 games)
 int web_look052(void);
 int web_ledge(void);
+extern float web_fps_cap;
 int web_one_team(void);
 int web_sprint_climb(void);
 #define WEB_SND(s) (web_look052() ? &s##_052 : &s)   // a sound, or Beta 0.52's own in its look
