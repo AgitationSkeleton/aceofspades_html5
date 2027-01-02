@@ -2,6 +2,7 @@
 // host.wasm, from scripts/build.sh) loaded as web/host-worker.js loads it, on hand-made maps, with
 // no players (the network is stubbed) and a game clock that runs as fast as the machine does.
 // Scenarios (each in a fresh server; times are game seconds):
+//   grenade   a grenade at a bot's feet: the thrower hurt with friendly fire off and on, a team-mate only with it on
 //   babel     Babel: the neutral intel on the platform at z = 1; the bots build stairs up to it,
 //             take it and bring it home
 //   tower     Capture the flag: the enemy intel on a 5x5 tower 12 high, nothing to walk up: built up
@@ -81,7 +82,7 @@ function genMap(seed, type, size) {
   return self.MAPGEN.generate({ seed, size, type, theme: 'normal', teams: 2 });
 }
 
-async function host({ mode, vxl, toml, bots, rules = 0, off = 0, timeLimit = 0, spawns = null, teamCount = 2 }) {
+async function host({ mode, vxl, toml, bots, rules = 0, off = 0, timeLimit = 0, spawns = null, teamCount = 2, friendly = 0 }) {
   const logs = [];
   const instantiateWasm = (info, receive) => { WebAssembly.instantiate(wasmBinary, info).then((r) => receive(r.instance, r.module)); return {}; };
   const mod = await createHost({ instantiateWasm, noInitialRun: true, print: (t) => logs.push(t), printErr: (t) => logs.push(t), locateFile: (f) => f });
@@ -94,7 +95,7 @@ async function host({ mode, vxl, toml, bots, rules = 0, off = 0, timeLimit = 0, 
   if (spawns) for (let t = 0; t < 4; t++) mod.ccall('host_area', null, ['number', 'number', 'number', 'number', 'number'], [t, ...spawns[t]]);
   mod.ccall('host_teams', null, ['number', 'number', 'number', 'string', 'string'], [teamCount, 0xff0000, 0xffe600, 'Red', 'Yellow']);
   mod._host_rules(rules);
-  mod._host_extras(MODES.indexOf(mode), bots, SKILL, 0, timeLimit, off, 0, 1);
+  mod._host_extras(MODES.indexOf(mode), bots, SKILL, 0, timeLimit, off, friendly, 1);
   const T = (op, a = 0, b = 0, c = 0, d = 0) => mod._host_test(op, a, b, c, d);
   if (DEBUG) T(13, DEBUG);
   // run the server for ms of game time (4 ms a pass, as the worker); until(): stop early
@@ -196,6 +197,29 @@ async function ctfSetup(name, build, intelAt, limitSec, expect, intelZ = 0, off 
 }
 
 const SCEN = {
+  // a grenade at a bot's feet, a team-mate and an enemy one block off, friendly fire off and on: the
+  // thrower is always hurt, the team-mate only with friendly fire, the enemy always
+  async grenade() {
+    for (const ff of [0, 1]) {
+      const G = 40, m = newMap(G);
+      const h = await host({ mode: 'tdm', vxl: m.encode(), toml: mapToml([250, 250, 262, 262], [250, 250, 262, 262]), bots: 6, friendly: ff });
+      h.run(4000);
+      const ids = [];
+      for (let k = 0; k < 6; k++) if (h.bot(k) >= 0) ids.push(h.bot(k));
+      for (const id of ids) { h.T(1, id, 1); h.T(3, id, 1); }   // (left alone by the others, held still)
+      const a = ids[0], team = (id) => h.T(6, id, 1);
+      const mate = ids.find((i) => i !== a && team(i) === team(a)), foe = ids.find((i) => team(i) !== team(a));
+      if (mate == null || foe == null) { report('grenade', false, `friendly fire ${ff}: no team-mate or enemy among ${ids.length} bots`); continue; }
+      h.T(2, a, 256, 256, 0); h.T(2, mate, 257, 256, 0); h.T(2, foe, 256, 257, 0);
+      h.run(500);
+      const before = [a, mate, foe].map((i) => h.T(6, i, 14));
+      h.T(19, a, 50, 100);
+      h.run(1500);
+      const after = [a, mate, foe].map((i) => h.T(6, i, 14));
+      const hurt = after.map((v, k) => v < before[k] || h.T(6, [a, mate, foe][k], 0) === 0);
+      report('grenade', hurt[0] && hurt[1] === !!ff && hurt[2], `friendly fire ${ff ? 'on' : 'off'}: thrower ${before[0]} -> ${after[0]}, team-mate ${before[1]} -> ${after[1]}, enemy ${before[2]} -> ${after[2]}`);
+    }
+  },
   async tower() {
     await ctfSetup('tower', (m, G) => m.fill(254, 254, G - 12, 258, 258, G - 1, 3), [256, 256], 180, (t) => t.build > 0);
   },

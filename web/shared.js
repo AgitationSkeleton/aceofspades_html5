@@ -176,6 +176,8 @@ const AOS = (() => {
       holdAim: false, showFps: false, chatShadow: true, voxlapModels: false, playerArms: false,
       // Beta 0.52's chat sound in every game; its look and sound: '0.75', '0.52' or 'game' (in 0.52 games)
       chatSound: true, look052: '0.75',
+      // chat formatting: >greentext, <pinktext, ==redtext== (game and lobby chat)
+      chatGreen: true, chatPink: true, chatRed: true,
       padLook: 180, padInvertY: false, padDeadzone: 0.18, padSprintToggle: true,
       resolution: 'auto', viewDistance: 128, halfRate: false, frameRate: 'screen', sights: 'classic', chatOrder: 'top',
       touchMode: 'auto', touchScheme: 'modern', touchOpacity: 0.5, touchLookH: 5, touchLookV: 5,
@@ -352,7 +354,25 @@ const AOS = (() => {
     if (n && !n.disabled && document.activeElement !== n && !(document.activeElement?.type === 'text')) n.focus({ preventScroll: true });
   });
 
+  // chat formatting, the player's settings: the game's mask (web_set_chat_format), and a lobby line's
+  // text as nodes (a > line green, a < line pink, the text between two == red, those marks left out)
+  const chatFormatMask = (p) => (p.chatGreen !== false ? 1 : 0) | (p.chatPink !== false ? 2 : 0) | (p.chatRed !== false ? 4 : 0);
+  function chatNodes(text, mask) {
+    const out = document.createDocumentFragment();
+    const lineClass = mask & 1 && text.startsWith('>') ? 'greentext' : mask & 2 && text.startsWith('<') ? 'pinktext' : '';
+    const box = lineClass ? document.createElement('span') : out;
+    if (lineClass) { box.className = lineClass; out.append(box); }
+    const parts = mask & 4 ? text.split(/==(.+?)==/) : [text];
+    parts.forEach((s, i) => {
+      if (!s) return;
+      if (i % 2) { const r = document.createElement('span'); r.className = 'redtext'; r.textContent = s; box.append(r); }
+      else box.append(document.createTextNode(s));
+    });
+    return out;
+  }
+
   return {
+    chatFormatMask, chatNodes,
     CFG, params, relayUrl, relayRtt, serversUrl, lobbyBase, mapsBase, parseAddress,
     KEYCODE_TO_GLFW, keyName, KEY_ACTIONS, PAD_BUTTONS, PAD_ACTIONS, PAD_DPAD_BITS,
     defaultProfile, loadProfile, saveProfile, cleanName, configIni, lowEnd, touchDevice, renderScale,

@@ -59,6 +59,17 @@ int web_weapon_shown(int weapon) {
 	return (web_weapons_off & 7) == 7 || !(web_weapons_off & (1 << weapon));
 }
 
+int web_guns_to_pick(void) {
+	if((web_weapons_off & 7) == 7)
+		return 0;
+	return web_weapon_shown(WEAPON_RIFLE) + web_weapon_shown(WEAPON_SMG) + web_weapon_shown(WEAPON_SHOTGUN);
+}
+
+// the team and gun this player last played with in this game (-1: none yet). After a round (a new
+// map, and the team and gun screens again) they are picked again at once; the player can still
+// change either in the game. A new connection forgets them (web_reset_host_state).
+static int web_last_team = -1, web_last_gun = -1;
+
 EMSCRIPTEN_KEEPALIVE void web_set_weapons(int mask) {
 	web_weapons_off = mask & 7;
 }
@@ -127,6 +138,45 @@ float web_text_min_px = 0;
 // the player's chat order (Settings): 0 newest on top, 1 newest at the bottom (hud.c)
 int web_chat_flip = 0;
 EMSCRIPTEN_KEEPALIVE void web_set_chat_flip(int on) { web_chat_flip = on != 0; }
+
+int web_chat_fmt = 7;
+EMSCRIPTEN_KEEPALIVE void web_set_chat_format(int mask) { web_chat_fmt = mask & 7; }
+// a player's chat text (len bytes, not always 0-terminated) into out with the colour codes: a line
+// that starts with > is green and one with < pink (the marks stay, as on the imageboards), and the
+// text between two == marks is red (the marks go). Codes the player typed are dropped.
+void web_chat_format(char* out, size_t cap, const char* text, size_t len) {
+	char t[256];
+	size_t n = 0;
+	for(size_t k = 0; k < len && text[k] && n < sizeof t - 1; k++)
+		if((unsigned char)text[k] < 2 || (unsigned char)text[k] > 5)
+			t[n++] = text[k];
+	t[n] = 0;
+	size_t o = 0;
+	if(cap == 0)
+		return;
+	if((web_chat_fmt & 1) && t[0] == '>' && o < cap - 1)
+		out[o++] = '\x02';
+	else if((web_chat_fmt & 2) && t[0] == '<' && o < cap - 1)
+		out[o++] = '\x03';
+	for(size_t k = 0; k < n && o < cap - 1; k++) {
+		if((web_chat_fmt & 4) && t[k] == '=' && t[k + 1] == '=') {
+			char* end = strstr(t + k + 2, "==");
+			if(end && end > t + k + 2) {
+				size_t m = (size_t)(end - (t + k + 2));
+				if(o + m + 2 < cap) {
+					out[o++] = '\x04';
+					memcpy(out + o, t + k + 2, m);
+					o += m;
+					out[o++] = '\x05';
+					k = (size_t)(end - t) + 1;
+					continue;
+				}
+			}
+		}
+		out[o++] = t[k];
+	}
+	out[o] = 0;
+}
 float web_chat_top = 0;
 EMSCRIPTEN_KEEPALIVE void web_text_min(float px, float top) {
 	web_text_min_px = px > 0 && px < 200 ? px : 0;
@@ -218,8 +268,8 @@ EMSCRIPTEN_KEEPALIVE int web_state(void) {
 		s |= 128;
 	if(web_map_ready && network_connected)
 		s |= 256;
-	if(WEB_WEAPON_SHOWN(WEAPON_RIFLE) + WEB_WEAPON_SHOWN(WEAPON_SMG) + WEB_WEAPON_SHOWN(WEAPON_SHOTGUN) <= 1)
-		s |= 512;   // (one gun allowed: no gun to choose)
+	if(web_guns_to_pick() <= 1)
+		s |= 512;   // (one gun allowed, or none: no gun to choose)
 	if(web_v052_rule(V052_NO_SPRINT))
 		s |= 1024;   // (0.52 with no sprint: the touch RUN button goes)
 	return s;
@@ -832,6 +882,7 @@ EMSCRIPTEN_KEEPALIVE int web_block_physics_on(void) { return web_block_physics; 
    by network_connect. (The page's per-server weapon bans, web_weapons_off, are not the host's: kept.) */
 void web_reset_host_state(void) {
 	web_ext_host = 0;
+	web_last_team = web_last_gun = -1;
 	web_mode = WEB_MODE_CTF;
 	web_fraglimit = 0;
 	web_rules = 0;
@@ -1491,19 +1542,42 @@ void web_rules_frame(void) {
 		int key = web_screensaver ? WINDOW_KEY_SELECT3 : WINDOW_KEY_SELECT1;
 		hud_active->input_keyboard(key, WINDOW_PRESS, 0, 0);
 		hud_active->input_keyboard(key, WINDOW_RELEASE, 0, 0);
-	} else if(screen_current == SCREEN_TEAM_SELECT && !network_logged_in && web_auto_team >= 0 && web_auto_team < web_team_count) {
-		/* pressed every half second until the server has us on a team */
+	} else if(screen_current == SCREEN_TEAM_SELECT && !network_logged_in
+			  && (web_auto_team >= 0 ? web_auto_team : web_last_team) >= 0
+			  && (web_auto_team >= 0 ? web_auto_team : web_last_team) < web_team_count) {
+		/* the room's team on the first team screen, or the last round's team on the next ones:
+		   pressed every half second until the server has us on a team */
 		static float last_press = -1.0F;
 		if(window_time() - last_press > 0.5F) {
 			static const int keys[4] = {WINDOW_KEY_SELECT1, WINDOW_KEY_SELECT2, WINDOW_KEY_SELECT3, WINDOW_KEY_SELECT4};
-			int key = keys[web_auto_team];
+			int key = keys[web_auto_team >= 0 ? web_auto_team : web_last_team];
 			last_press = window_time();
 			hud_active->input_keyboard(key, WINDOW_PRESS, 0, 0);
 			hud_active->input_keyboard(key, WINDOW_RELEASE, 0, 0);
 		}
 	}
+	// the gun screen on joining: nothing to choose with one gun allowed (or none), and after a round
+	// the last round's gun (the in-game Choose gun still opens it)
+	if(screen_current == SCREEN_GUN_SELECT && !network_logged_in) {
+		int n = web_guns_to_pick(), gun = -1;
+		if(n == 0)
+			gun = WEAPON_RIFLE;
+		else if(n == 1)
+			gun = web_weapon_shown(WEAPON_RIFLE) ? WEAPON_RIFLE : web_weapon_shown(WEAPON_SMG) ? WEAPON_SMG : WEAPON_SHOTGUN;
+		else if(web_last_gun >= 0 && web_last_gun <= 2 && web_weapon_shown(web_last_gun))
+			gun = web_last_gun;
+		if(gun >= 0) {
+			static const int gkeys[3] = {WINDOW_KEY_SELECT1, WINDOW_KEY_SELECT2, WINDOW_KEY_SELECT3};
+			hud_active->input_keyboard(gkeys[gun], WINDOW_PRESS, 0, 0);
+			hud_active->input_keyboard(gkeys[gun], WINDOW_RELEASE, 0, 0);
+		}
+	}
 	if(network_logged_in)
 		web_auto_team = -1;
+	if(network_logged_in && players[local_player_id].team != TEAM_SPECTATOR && players[local_player_id].alive) {
+		web_last_team = players[local_player_id].team;
+		web_last_gun = players[local_player_id].weapon;
+	}
 	if(!network_logged_in)
 		return;
 	if(web_screensaver)

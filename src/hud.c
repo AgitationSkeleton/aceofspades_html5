@@ -752,6 +752,40 @@ static void hud_knumb(const char* str, float edge, int align, float scalef) {
 	}
 }
 
+#ifdef __EMSCRIPTEN__
+// a chat line in pieces by its colour codes (web_chat_format): \x02 green and \x03 pink to the end,
+// \x04 red up to \x05; the rest in the line's own colour
+static void hud_chat_render(float x, float y, float h, const char* text, unsigned int color) {
+	unsigned int line = color, cur = color;
+	char seg[256];
+	size_t n = 0;
+	for(const char* t = text;; t++) {
+		unsigned char c = (unsigned char)*t;
+		if(c == 0 || (c >= 2 && c <= 5)) {
+			if(n) {
+				seg[n] = 0;
+				glColor3ub(red(cur), green(cur), blue(cur));
+				font_render(x, y, h, seg);
+				x += font_length(h, seg) - h * 0.125F;
+				n = 0;
+			}
+			if(!c)
+				break;
+			if(c == 2)
+				line = cur = rgb(120, 200, 60);   // (>greentext)
+			else if(c == 3)
+				line = cur = rgb(240, 130, 170);   // (<pinktext)
+			else if(c == 4)
+				cur = rgb(255, 50, 50);   // (==redtext==)
+			else
+				cur = line;
+		} else if(n < sizeof seg - 1) {
+			seg[n++] = (char)c;
+		}
+	}
+}
+#endif
+
 static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 	// window_mousemode(camera_mode==CAMERAMODE_SELECTION?WINDOW_CURSOR_ENABLED:WINDOW_CURSOR_DISABLED);
 	hud_active->render_localplayer = players[local_player_id].team != TEAM_SPECTATOR
@@ -1276,9 +1310,14 @@ static void hud_ingame_render(mu_Context* ctx, float scalex, float scalef) {
 #endif
 			for(int k = 0; k < 6; k++) {
 				if(window_time() - chat_timer[0][k + 1] < 10.0F || chat_input_mode != CHAT_NO_INPUT) {
+#ifdef __EMSCRIPTEN__
+					hud_chat_render(11.0F * cs, chat_y - 10.0F * cs * (flip ? rows0 - 1 - k : k), 8.0F * cs,
+									chat[0][k + 1], chat_color[0][k + 1]);
+#else
 					glColor3ub(red(chat_color[0][k + 1]), green(chat_color[0][k + 1]), blue(chat_color[0][k + 1]));
 					font_render(11.0F * cs, chat_y - 10.0F * cs * (flip ? rows0 - 1 - k : k), 8.0F * cs,
 								chat[0][k + 1]);
+#endif
 				}
 
 				if(window_time() - chat_timer[1][k + 1] < 10.0F) {
@@ -2176,7 +2215,7 @@ static void hud_ingame_keyboard_impl(int key, int action, int mods, int internal
 				}
 				if(key == WINDOW_KEY_CHANGEWEAPON) {
 					// (nothing to choose with one gun allowed: 0.52's rifle only, or the host's switches)
-					if(WEB_WEAPON_SHOWN(WEAPON_RIFLE) + WEB_WEAPON_SHOWN(WEAPON_SMG) + WEB_WEAPON_SHOWN(WEAPON_SHOTGUN) <= 1)
+					if(WEB_GUNS_TO_PICK() <= 1)
 						return;
 					screen_current = SCREEN_GUN_SELECT;
 					return;

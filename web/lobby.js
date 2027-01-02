@@ -171,6 +171,17 @@ const LOBBY_UI = (() => {
     }
     send({ t: 'live', game: host.code });
     status('');
+    // the room's last round is over (its number of rounds): a few seconds for the result, then the
+    // game ends for everyone as End game does, and the host's own view goes back to the room too
+    host.onrounds = () => setTimeout(() => {
+      if (session !== s || lanSession?.host !== host) return;
+      lanSession = null;   // (first: stopPlay would say the game goes on for the others)
+      send({ t: 'ended' });
+      if (!$('play').hidden) stopPlay();
+      else { go('s-room', false); paint(); }
+      host.stop();
+      status('That was the last round.');
+    }, 6000);
     // (the host's team from the room too, and the room's game: no pausing Ready menu)
     playFlags = { room: '1', ...(teamFlag() || {}) };
     lanPlayHost();
@@ -223,7 +234,9 @@ const LOBBY_UI = (() => {
       if (slot) n.style.color = `rgb(${slot.color.join(',')})`;
       line.append(n);
     }
-    line.append(document.createTextNode(c.text));
+    // (a player's line: >greentext and the like, player 1's settings; the room's notices as they are)
+    if (c.from) line.append(AOS.chatNodes(String(c.text), AOS.chatFormatMask(AOS.loadProfile(1))));
+    else line.append(document.createTextNode(c.text));
     log.append(line);
     while (log.children.length > 60) log.firstChild.remove();
     log.scrollTop = log.scrollHeight;
@@ -297,6 +310,7 @@ const LOBBY_UI = (() => {
       `Map: ${st.map.kind === 'random' ? `Random ${randomLabel(st.map)}, ${st.map.size || 'huge'}` : st.map.name}`,
       st.mode === 'ctf' || st.mode === 'babel' ? `Captures to win: ${st.capLimit}` : st.mode === 'creative' || st.mode === 'zombie' ? '' : `Frag limit: ${st.fragLimit || 'none'}`,
       st.mode === 'creative' ? '' : st.mode === 'zombie' ? `Round time: ${st.timeLimit || 5} min` : `Time limit: ${st.timeLimit ? st.timeLimit + ' min' : 'none'}`,
+      st.mode !== 'creative' && st.rounds ? `Rounds: ${st.rounds}` : '',
       st.mode === 'zombie' ? `Last Man Standing: ${[st.lmsBonus !== false && 'bonus', st.lmsReveal !== false && 'revealed'].filter(Boolean).join(', ') || 'no bonus'}` : '',
       st.mode === 'zombie' ? `Zombies can build: ${st.zombieBuild ? 'yes' : 'no'}` : '',
       st.map.kind === 'random' ? `New map each round: ${st.rotate !== false ? 'yes' : 'no'}` : '',
@@ -393,7 +407,7 @@ const LOBBY_UI = (() => {
       $('host-mode').value = st.mode;
       $('host-version').value = st.version === '0.52' ? '0.52' : '0.75';
       if (st.version === '0.52') for (const b of $('s-host').querySelectorAll('[data-v052]')) b.checked = !!((st.v052 ?? 255) & Number(b.dataset.v052));
-      $('host-caps').value = st.capLimit; $('host-frags').value = st.fragLimit; $('host-time').value = st.timeLimit;
+      $('host-caps').value = st.capLimit; $('host-frags').value = st.fragLimit; $('host-time').value = st.timeLimit; $('host-rounds').value = st.rounds | 0;
       $('host-bots').value = String(st.bots); $('host-skill').value = String(st.skill);
       $('host-ff').checked = st.friendlyFire;
       $('host-fall').checked = st.fallDamage !== false;

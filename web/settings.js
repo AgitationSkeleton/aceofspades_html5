@@ -56,6 +56,9 @@ function buildSettings(root, slot, opts = {}) {
   g.append(check('Voxlap-style models', 'voxlapModels'));
   g.append(check('Show arms', 'playerArms'));
   g.append(check('Chat sound', 'chatSound', 'Beta 0.52\'s chat sound'));
+  g.append(check('Greentext', 'chatGreen', 'A chat line that starts with > shows green'));
+  g.append(check('Pinktext', 'chatPink', 'A chat line that starts with < shows pink'));
+  g.append(check('Redtext', 'chatRed', 'Text ==between two pairs of equals signs== shows red'));
   g.append(select('Look and sound', 'look052', [['0.75', '0.75'], ['0.52', '0.52'], ['game', 'Match the game']], 'Beta 0.52\'s HUD digits, map marks and sounds'));
   g.append(el('h3', '', 'Performance'));
   g.append(select('Resolution', 'resolution', [['auto', AOS.lowEnd ? 'Auto (low)' : 'Auto'], ['1', '100%'], ['0.75', '75%'], ['0.5', '50%']], 'Auto also lowers it while the game cannot keep up'));

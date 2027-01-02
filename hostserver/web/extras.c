@@ -27,6 +27,7 @@
 #include <Util/Alloc.h>
 #include <Util/Checks/PlayerChecks.h>
 #include <Util/Enums.h>
+#include <Util/Utlist.h>
 #include <Util/Log.h>
 #include <Util/Nanos.h>
 #include <Util/Notice.h>
@@ -77,6 +78,12 @@ int extras_sprint_climb(void) { return (rules & 128) != 0; }   // (a block is st
 static int map_wanted, map_ready = 1;
 EMSCRIPTEN_KEEPALIVE int host_map_wanted(void) { int w = map_wanted; map_wanted = 0; return w; }
 EMSCRIPTEN_KEEPALIVE void host_map_ready(void) { map_ready = 1; }
+// The room's number of rounds (host-worker.js; 0: no end): the last round's end is told to the page
+// once (host_rounds_done), which takes everybody back to the room
+static int round_limit, rounds_played, rounds_done;
+EMSCRIPTEN_KEEPALIVE void host_round_limit(int n) { round_limit = n < 0 ? 0 : n; rounds_played = rounds_done = 0; }
+EMSCRIPTEN_KEEPALIVE int host_rounds_done(void) { int d = rounds_done == 1; if (d) rounds_done = 2; return d; }
+static void round_counted(void) { if (++rounds_played >= round_limit && round_limit > 0 && !rounds_done) rounds_done = 1; }
 // which 0.52 rules (the page's 0.52 ticks, V052_*), told to the clients as the "G" line's second number
 static int v052_rules = V052_LEGACY;
 EMSCRIPTEN_KEEPALIVE void host_v052(int mask) { v052_rules = mask & 511; }
@@ -322,6 +329,7 @@ static void end_round(server_t* server, const char* text, int win_team, player_t
 	X.round_over_at = now;
 	map_wanted = 1;
 	map_ready  = 0;
+	round_counted();
 	int secs = (int) ((now - X.round_start) / NANO_IN_SECOND);
 	int bots = 0;
 	player_t *p, *t;
@@ -581,6 +589,8 @@ static void zombie_reset(void);
 // after a round: SpadesX resets every player (names and teams too); the bots come straight back
 void extras_after_reset(server_t* server)
 {
+	if (!X.round_over_at)   // (a round won in SpadesX itself: two-team Capture the flag's last capture)
+		round_counted();
 	memset(X.team_score, 0, sizeof X.team_score);
 	X.round_start   = get_nanos();
 	if (extras_no_objectives()) {   // (SpadesX put its intel and tents back: out of the way again)
@@ -2499,6 +2509,22 @@ EMSCRIPTEN_KEEPALIVE int host_test(int op, int a, int b, int c, int d)
 				if (mapvxl_is_solid(m, a, b, z) && (mapvxl_get_color(m, a, b, z) & 0xFFFFFF) != BP_BOT_RGB) return z;
 			return m->size_z;
 		}
+		case 19: {   // (tests/bots-node.mjs) a grenade of player a's at its feet, b/100 above them, fuse c ms
+			if (!p || p->state != STATE_READY || !p->alive) return 0;
+			grenade_t* g = spadesx_malloc(sizeof(grenade_t));
+			memset(g, 0, sizeof *g);
+			g->fuse     = (c > 0 ? c : 100) / 1000.0F;
+			g->position = p->movement.position;
+			g->position.z += EYE_STAND - b / 100.0F;
+			g->sent            = 1;
+			g->time_since_sent = get_nanos();
+			DL_APPEND(p->grenade, g);
+			return 1;
+		}
+		case 20:   // (tests/rounds.mjs) the round is over now, a draw
+			if (X.round_over_at) return 0;
+			end_round(server, "Test: the round is over.", -1, NULL);
+			return 1;
 		case 17:   // (tests/v052.mjs) is block (a, b, c) solid on the server's map
 			return mapvxl_is_solid(&server->s_map.map, a, b, c);
 		case 12:

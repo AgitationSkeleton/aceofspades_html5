@@ -2,7 +2,7 @@
 // Web Worker so the host's own game and a background tab do not slow it down.
 //
 // Page -> worker:
-//   { type: 'start', config: {name, mode, capLimit, team1, team2, teamCount, team3, team4, motd[], bots, skill, fragLimit, timeLimit, off, friendlyFire, fallDamage, sprintFire, blockPhysics, lmsBonus, lmsReveal},
+//   { type: 'start', config: {name, mode, rounds, capLimit, team1, team2, teamCount, team3, team4, motd[], bots, skill, fragLimit, timeLimit, off, friendlyFire, fallDamage, sprintFire, blockPhysics, lmsBonus, lmsReveal},
 //     map: {name, vxl: ArrayBuffer, toml?} | {random: seed, size, type, theme} }   (web/mapgen/meta.js lists types)
 //   mode: ctf | babel | tdm | dm | creative | zombie; off: bits for what may not be used (hostserver/web/extras.h)
 //   (zombie: Zombie Infection; timeLimit is its round time, lmsBonus / lmsReveal its Last Man Standing options)
@@ -141,6 +141,8 @@ async function start(msg) {
   if (mod._host_v052) mod._host_v052(v052rules);
   if (mod._host_rules) mod._host_rules((c.sprintFire && !(v052rules & 4) ? 1 : 0) | (c.blockPhysics === false || c.mode === 'babel' ? 2 : 0) | (zombie && c.lmsBonus !== false ? 4 : 0) | (zombie && c.lmsReveal !== false ? 8 : 0) | (v052 ? 16 : 0) | (zombie && c.zombieBuild ? 32 : 0) | (c.ledge ? 64 : 0) | (c.sprintClimb ? 128 : 0));
   mod._host_extras(Math.max(0, MODES.indexOf(c.mode)), c.bots | 0, c.skill | 0 || 45, c.fragLimit | 0, c.timeLimit | 0, (c.off | 0) | (v052rules & 2 ? 6 : 0), c.friendlyFire ? 1 : 0, c.fallDamage === false ? 0 : 1);
+  // the room's number of rounds (0: no end): after the last one the page takes everybody back to the room
+  if (mod._host_round_limit) mod._host_round_limit(Math.max(0, Math.min(99, c.rounds | 0)));
   for (const p of early.splice(0)) mod.hostDeliver(p.id, p.bytes);
   // a round is over: the next one on a new map (the file the server loads is written over; its spawn
   // areas and weather go with it), made during the 8 s between rounds
@@ -158,7 +160,11 @@ async function start(msg) {
   };
   // about 250 passes a second; the server's own clock decides what each pass does
   const tick = () => {
-    try { mod._host_tick(); nextMap(); } catch (e) { log('tick failed: ' + e.message); }
+    try {
+      mod._host_tick();
+      nextMap();
+      if (mod._host_rounds_done && mod._host_rounds_done()) postMessage({ type: 'rounds' });
+    } catch (e) { log('tick failed: ' + e.message); }
     tickTimer = setTimeout(tick, 4);
   };
   tick();

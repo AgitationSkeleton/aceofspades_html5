@@ -161,6 +161,7 @@ function applySettings(p) {
   applyFrameRate();
   Module._web_resize(...pixelSize());
   Module._web_set_chat_flip?.(profile.chatOrder === 'bottom' ? 1 : 0);
+  Module._web_set_chat_format?.(AOS.chatFormatMask(profile));
   if (touch && !saver) touch.show(touch.mode() === 'on' || (touch.mode() === 'auto' && touch.active()));
 }
 
@@ -248,6 +249,7 @@ var Module = {
     running = true;
     writeCustomFiles();
     Module._web_set_chat_flip?.(profile.chatOrder === 'bottom' ? 1 : 0);
+    Module._web_set_chat_format?.(AOS.chatFormatMask(profile));
     statusPtr = Module._malloc(32 * 4);
     startTouch();
     pushWeapons();
@@ -339,6 +341,7 @@ function showMain() {
   $('menu-settings').hidden = true;
   $('menu-save').hidden = true;
   $('menu-export').hidden = true;
+  $('menu-kill').hidden = true;
   settingsUi?.destroy();
   settingsUi = null;
   menuButtons();
@@ -349,6 +352,7 @@ function menuButtons() {
   const st = running ? Module._web_state() : 0;
   $('m-team').disabled = !(st & 2) || gameMode === 'zombie' || gameMode === 'dm' || !!Module._web_one_team?.();   // (Zombie Infection: the host picks teams; free-for-all has none)
   $('m-gun').disabled = !(st & 2) || !!(st & 16) || !!(st & 512);   // (512: one gun allowed)
+  $('m-kill').disabled = !(st & 8) || !!(st & 16) || gameMode === 'creative';   // (alive on a team; nobody dies in Creative)
   $('m-save').disabled = $('m-export').disabled = !(st & 256);
 }
 setInterval(() => { if (menuOpen && !$('menu-main').hidden) menuButtons(); }, 500);
@@ -442,6 +446,18 @@ $('m-resume').onclick = () => closeMenu(true);
 $('m-team').onclick = () => { closeMenu(true); Module._web_open_screen(1); };
 $('m-gun').onclick = () => { closeMenu(true); Module._web_open_screen(2); };
 $('m-settings').onclick = showSettings;
+// Reset character: the server's /kill (SpadesX and piqueserver both have it), for games where a new
+// team or gun, the usual way to respawn, is not on offer
+$('m-kill').onclick = () => {
+  $('menu-main').hidden = true;
+  $('menu-kill').hidden = false;
+  setTimeout(() => $('kill-cancel').focus(), 0);
+};
+$('kill-ok').onclick = () => {
+  if (running && (Module._web_state() & 8)) Module.ccall('web_chat', null, ['string', 'number'], ['/kill', 0]);
+  closeMenu(true);
+};
+$('kill-cancel').onclick = showMain;
 $('m-back').onclick = showMain;
 $('m-leave').onclick = leave;
 $('m-chat').onclick = () => { closeMenu(false); openChat(); };
@@ -466,7 +482,7 @@ window.addEventListener('keydown', (ev) => {
   const typing = document.activeElement?.type === 'text';
   if (ev.key === 'Escape') {
     ev.preventDefault();
-    if (menuOpen && (!$('menu-settings').hidden || !$('menu-save').hidden || !$('menu-export').hidden)) showMain();
+    if (menuOpen && (!$('menu-settings').hidden || !$('menu-save').hidden || !$('menu-export').hidden || !$('menu-kill').hidden)) showMain();
     else if (menuOpen) closeMenu(false);
   } else if (ev.key === 'ArrowDown' || (ev.key === 'Tab' && !ev.shiftKey)) { ev.preventDefault(); AOS.navMove(root, 1); }
   else if (ev.key === 'ArrowUp' || (ev.key === 'Tab' && ev.shiftKey)) { ev.preventDefault(); AOS.navMove(root, -1); }
@@ -516,7 +532,7 @@ const menuNav = AOS.padNavigator({
     else AOS.navAdjust(d === 'left' ? -1 : 1);
   },
   a: () => AOS.navActivate(),
-  b: () => { if (menuOpen && (!$('menu-settings').hidden || !$('menu-save').hidden || !$('menu-export').hidden)) showMain(); else if (menuOpen) closeMenu(false); },
+  b: () => { if (menuOpen && (!$('menu-settings').hidden || !$('menu-save').hidden || !$('menu-export').hidden || !$('menu-kill').hidden)) showMain(); else if (menuOpen) closeMenu(false); },
 });
 
 function padToGame(s) {

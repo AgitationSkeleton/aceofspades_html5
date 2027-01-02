@@ -338,6 +338,7 @@ function hostModeRows() {
   $('host-caps-row').hidden = !(m === 'ctf' || m === 'babel');
   $('host-frags-row').hidden = !(m === 'tdm' || m === 'dm');
   $('host-time-row').hidden = m === 'creative';
+  $('host-rounds-row').hidden = m === 'creative';   // (Creative has no rounds)
   $('host-teams-row').hidden = m === 'dm';
   $('host-ff-row').hidden = m === 'dm' || m === 'creative' || m === 'zombie';   // (zombies infect, survivors stand together)
   $('host-lmsbonus-row').hidden = $('host-lmsreveal-row').hidden = $('host-zbuild-row').hidden = m !== 'zombie';
@@ -395,7 +396,7 @@ $('host-teams').onchange = hostModeRows;
 $('host-access').onchange = () => { $('host-pass').hidden = $('host-access').value !== 'password'; };
 for (const c of $('s-host').querySelectorAll('canvas[data-kv6]')) KV6ICON.draw(c, c.dataset.kv6);
 // the last game's options
-const HOST_KEYS = ['host-type', 'host-theme', 'host-size', 'host-teams', 'host-t3name', 'host-t3color', 'host-t4name', 'host-t4color', 'host-access', 'host-max', 'host-readyup', 'host-mode', 'host-version', 'host-map', 'host-caps', 'host-frags', 'host-time', 'host-t1name', 'host-t1color', 'host-t2name', 'host-t2color', 'host-bots', 'host-skill'];
+const HOST_KEYS = ['host-type', 'host-theme', 'host-size', 'host-teams', 'host-t3name', 'host-t3color', 'host-t4name', 'host-t4color', 'host-access', 'host-max', 'host-readyup', 'host-mode', 'host-version', 'host-map', 'host-caps', 'host-frags', 'host-time', 'host-rounds', 'host-t1name', 'host-t1color', 'host-t2name', 'host-t2color', 'host-bots', 'host-skill'];
 try {
   const saved = JSON.parse(localStorage.getItem('aos.host') || '{}');
   for (const id of HOST_KEYS) {
@@ -514,6 +515,7 @@ function formSettings() {
     capLimit: Number($('host-caps').value) || 10,
     fragLimit: Math.max(0, Math.min(255, Number($('host-frags').value) | 0)),
     timeLimit: Math.max(0, Math.min(120, Number($('host-time').value) | 0)),
+    rounds: Math.max(0, Math.min(99, Number($('host-rounds').value) | 0)),
     bots: Number($('host-bots').value) | 0,
     skill: Number($('host-skill').value) | 0,
     off: hostOff() | (v052 & 2 ? 6 : 0),   // (0.52's rifle only: no SMG or shotgun)
@@ -553,7 +555,7 @@ async function runHost(kind, st) {
     private: kind === 'skirmish',
     name: kind === 'skirmish' ? 'Skirmish' : st.name,
     mode: st.mode, version: st.version === '0.52' ? '0.52' : '0.75', v052: Number.isInteger(st.v052) ? st.v052 : V052_DEFAULT,
-    capLimit: st.capLimit, fragLimit: st.fragLimit, timeLimit: st.timeLimit,
+    capLimit: st.capLimit, fragLimit: st.fragLimit, timeLimit: st.timeLimit, rounds: st.mode === 'creative' ? 0 : st.rounds | 0,
     team1: st.teams[0], team2: st.teams[1], team3: st.teams[2], team4: st.teams[3],
     teamCount: st.mode === 'dm' || st.mode === 'zombie' ? 2 : st.teamCount,
     bots: st.bots, skill: st.skill, off: st.off, friendlyFire: st.friendlyFire, fallDamage: st.fallDamage !== false, sprintFire: !!st.sprintFire, blockPhysics: st.blockPhysics !== false,
@@ -564,6 +566,17 @@ async function runHost(kind, st) {
   if (lanSession?.kind === 'host') lanSession.host.stop();
   lanSession = { kind: 'host', host };
   host.onchange = () => { if (screen === 's-host') paintHost(); };
+  // the last round (the host's number of rounds) is over: a few seconds for the result, then the
+  // game stops and this browser is back on the host screen (an online room: lobby.js has its own)
+  host.onrounds = () => setTimeout(() => {
+    if (lanSession?.host !== host) return;
+    lanSession = null;
+    if (!$('play').hidden) stopPlay();
+    host.stop();
+    go('s-host', false);
+    paintHost();
+    $('host-status').textContent = 'That was the last round.';
+  }, 6000);
   if (screen === 's-host') paintHost();
   try { await host.start(); } catch (e) { /* host.error says why */ }
   return host;

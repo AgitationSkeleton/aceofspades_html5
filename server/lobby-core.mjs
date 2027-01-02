@@ -114,6 +114,7 @@ export function cleanSettings(s = {}, old = {}) {
     capLimit: intIn(s.capLimit, 1, 50, 10),
     fragLimit: intIn(s.fragLimit, 0, 255, 30),
     timeLimit: intIn(s.timeLimit, 0, 120, 15),
+    rounds: intIn(s.rounds, 0, 99, 0),   // (0: no end; after the last round everybody is back in the room)
     bots: intIn(s.bots, 0, 24, 0),
     skill: intIn(s.skill, 0, 100, 45),
     off: intIn(s.off, 0, 63, 0) | (v052 & 2 ? 6 : 0),   // (0.52's rifle only: no SMG or shotgun)

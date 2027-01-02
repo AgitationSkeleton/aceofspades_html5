@@ -309,6 +309,9 @@ canvas.head.empty { opacity: 0.45; }
 .chat-log { height: calc(100dvh - 8vh - 290px); min-height: 80px; max-height: 320px; overflow-y: auto; font-size: 16px; margin-bottom: 6px; word-wrap: break-word; }
 .chat-line.notice { color: var(--dim); }
 .chat-name { text-shadow: var(--shadow); }
+.greentext { color: #8fca4a; }
+.pinktext { color: #f08caa; }
+.redtext { color: #ff4b4b; font-weight: bold; }
 #room-say { width: 100%; }
 /* the room's chat: the log fills the panel (as tall as the players list) and the line to type sits
    at its bottom */

@@ -29,7 +29,15 @@ extern int web_weapon_asked;   // the weapon last asked for, or -1
 int web_weapon_shown(int weapon);
 void web_weapon_disabled(int weapon);
 void web_weapon_chat(const char* message);
+// chat formatting, the player's settings (bits: 1 >greentext, 2 <pinktext, 4 ==redtext==): a player's
+// line gets colour codes (\x02 green, \x03 pink to the end; \x04 red to \x05), which
+// web_chat_render draws
+extern int web_chat_fmt;
+void web_chat_format(char* out, size_t cap, const char* text, size_t len);
 #define WEB_WEAPON_SHOWN(w) web_weapon_shown(w)
+// how many guns there are to choose from (0: none allowed, the server hands out what it has)
+int web_guns_to_pick(void);
+#define WEB_GUNS_TO_PICK() web_guns_to_pick()
 
 /* ---- LAN games hosted in the browser (hostserver/web/extras.c) ----
    The host sends settings as chat lines starting with \x01, which are not shown. */
@@ -137,6 +145,7 @@ void web_zombie_rebuild(void);
 #else
 
 #define WEB_WEAPON_SHOWN(w) 1
+#define WEB_GUNS_TO_PICK() 3
 #define WEB_TOOL_OK(t) ((t) != 4)   // (4: the pickaxe, a browser-host extension)
 #define WEB_SPADE_DAMAGE(d) (d)
 #define WEB_POS_INTERVAL 1.0F

@@ -1,1 +1,4 @@
-- **Menus:** Back now goes straight back the way you came. Coming back from games and rooms used to stack up the Multiplayer screens, so Back needed several presses.
+- **Rounds:** a new host setting for how many rounds a game lasts (0, the default, has no end). After the last round everybody goes back to the room.
+- **Team and gun screens:** the gun screen is skipped when the game allows only one gun, or none. After each round you go straight back in on the same team with the same gun; you can still change either in the game.
+- **Reset character:** a pause menu button (it asks first) that respawns you, for games where you can't change team or gun.
+- **Chat colours:** >greentext, <pinktext and ==redtext== in game and lobby chat. Each one can be turned off in Settings.

@@ -179,7 +179,14 @@ void read_PacketChatMessage(void* data, int len) {
 	if(body_len > m_remaining) {
 		body_len = m_remaining;
 	}
+#ifdef __EMSCRIPTEN__
+	if(p->chat_type == CHAT_ALL || p->chat_type == CHAT_TEAM)   // (a player's line: >greentext and the like)
+		web_chat_format(m + strlen(m), m_remaining + 1, p->message, body_len);
+	else
+		strncat(m, p->message, body_len);
+#else
 	strncat(m, p->message, body_len);
+#endif
 
 	unsigned int color;
 	switch(p->chat_type) {
