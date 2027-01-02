@@ -11,7 +11,13 @@ let servers = [];
 
 // ---- screens ----
 function go(id, push = true) {
-  if (push && screen !== id) history_.push(screen);
+  // (the history is the way back, not a log: a screen already on it cuts it back to there, and the
+  // main menu empties it. Games and rooms sending you back to Multiplayer stacked it up before,
+  // so Back took several presses or went to screens long gone)
+  const i = history_.lastIndexOf(id);
+  if (id === 's-main') history_.length = 0;
+  else if (i >= 0) history_.length = i;
+  else if (push && screen !== id) history_.push(screen);
   screen = id;
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   if (id === 's-settings') openSettings(); else { settingsUi?.destroy(); settingsUi = null; }

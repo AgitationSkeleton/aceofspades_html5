@@ -1,6 +1,1 @@
-- **Linux app:** runs through X11 by default, fixing Alt+Tab in full screen and looking all the way up and down on Wayland (start it with `--ozone-platform=wayland` to keep Wayland).
-- **Frame rate setting:** as the screen, half, or a set 60, 40 or 30 frames a second.
-- **Full screen:** a quick tap of Esc opens the game menu; only holding Esc leaves full screen.
-- **Rooms:** the team columns are evenly sized, and Zombie Infection rooms show only the survivors.
-- **Touch:** dragging Fire aims (on by default; Settings, Touch, Fire stick).
-- Fixes: the menu logo could be dragged and the menu then took no clicks; a splitscreen player leaving could leave the other unable to use the keyboard.
+- **Menus:** Back now goes straight back the way you came. Coming back from games and rooms used to stack up the Multiplayer screens, so Back needed several presses.
